@@ -1,0 +1,70 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: IntelliJ's MCP server
+description: Lets the agent in the sandbox use the IDE tools of IntelliJ IDEA's MCP server, which runs on the host
+
+args:
+  port:
+    default: "64342"
+    pattern: '^[0-9]+$'
+    description: >-
+      The port of IntelliJ's MCP server on the host, shown by "Copy HTTP Stream Config" under Settings > AI > MCP Server.
+      IntelliJ takes another one when the default is in use.
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # IntelliJ's MCP server answers on the host's localhost. The proxy takes connections to host.docker.internal
+          # to the host's localhost.
+          - localhost:${{ kit.args.port }}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        # The server is added to the user configuration of whichever agent the sandbox has, at every start, so it comes
+        # back if the configuration was replaced, e.g. by the vibe-acp kit, which writes Vibe's config.toml. Startup
+        # hooks run as the agent's user, whose home is $HOME, so the configuration stays the agent's.
+        #
+        # Claude Code keeps its own state in ~/.claude.json too, so the server is added with Claude Code's command
+        # rather than by writing the file. Removing it first makes the URL the kit's again.
+        #
+        # Vibe has no command for adding an MCP server, so the hook edits config.toml: awk copies the file without an
+        # [[mcp_servers]] table named intellij, and the table with the kit's URL is appended. A table appended at the end
+        # keeps the settings above it valid TOML. Blank lines at the end of a table are dropped, so that every start
+        # gives the same file, and the file is overwritten rather than moved, to keep its mode. The hook stops at the first
+        # command that fails, so a failed awk leaves the file as it was.
+        - command: |
+            set -e
+            url=http://host.docker.internal:${{ kit.args.port }}/stream
+            bin="$HOME/.local/bin"
+            vibe_config="$HOME/.vibe/config.toml"
+            if [ -x "$bin/claude" ]; then
+              "$bin/claude" mcp remove --scope user intellij > /dev/null 2>&1 || true
+              "$bin/claude" mcp add --scope user --transport http intellij "$url" > /dev/null
+            fi
+            if [ -x "$bin/vibe" ] || [ -x "$bin/vibe-acp" ] || [ -x /opt/vibe-acp/vibe-acp ]; then
+              mkdir -p "$(dirname "$vibe_config")"
+              touch "$vibe_config"
+              awk '
+                function out(s) { printf "%s%s", pend, s; pend = "" }
+                function flush() {
+                  if (blk != "") {
+                    sub(/\n+$/, "\n", blk)
+                    if (blk !~ /\nname = "intellij"\n/) { out(blk); pend = "\n" }
+                    blk = ""
+                  }
+                }
+                /^\[/ { flush(); inb = ($0 == "[[mcp_servers]]") }
+                inb { blk = blk $0 "\n"; next }
+                /^[ \t]*$/ { pend = pend "\n"; next }
+                { out($0 "\n") }
+                END { flush() }
+              ' "$vibe_config" > "$vibe_config.new"
+              printf '\n[[mcp_servers]]\nname = "intellij"\ntransport = "streamable-http"\nurl = "%s"\n' "$url" \
+                >> "$vibe_config.new"
+              cat "$vibe_config.new" > "$vibe_config"
+              rm "$vibe_config.new"
+            fi

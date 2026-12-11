@@ -1,0 +1,23 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: The web
+description: >-
+  Lets the agent in the sandbox reach every host on ports 443 and 80, e.g. to read documentation, not only the hosts
+  other kits allow
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        # Every host, for every request, on the ports of the web. The policy can't limit all hosts to reading, as a
+        # request method can only be bounded for hosts named one by one, so this is a kit of its own, which you add
+        # when you want it, rather than part of the base kit. Hosts that a deny rule names stay refused; the deny-all
+        # policy is no such rule, only the fallback for requests no rule allows.
+        #
+        # The rules name the ports rather than allowing "**", which matches every port of the host's localhost too,
+        # which the sandbox reaches as host.docker.internal, e.g. that of IntelliJ's private MCP server. The README
+        # says what the kit opens.
+        allow:
+          - "**:443"
+          - "**:80"

@@ -1,0 +1,16 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Vibe over ACP
+description: Vibe's ACP server in the release JetBrains Air uses, for editors that run Vibe in the sandbox
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      files:
+        # Vibe's kit starts the terminal UI with the auto-approve agent, as the sandbox is what limits it, but vibe-acp
+        # takes no agent option and starts with Vibe's default agent, accept-edits, so the default is set here instead.
+        - path: /home/agent/.vibe/config.toml
+          content: |
+            default_agent = "auto-approve"
+          mode: "0600"

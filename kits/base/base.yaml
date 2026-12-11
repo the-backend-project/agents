@@ -1,0 +1,49 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: The Backend Project
+description: >-
+  What the agents need in a sandbox for every repository of the-backend-project: GitHub, the package sources that the
+  install hooks of the other kits use, and auto mode as Claude Code's default
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        # The package sources of the agents' images, which the install hooks of a repository's own kit update, e.g. with
+        # apt-get update: Claude Code's image is Debian, and Vibe's is Ubuntu.
+        allow:
+          - deb.debian.org:80
+          - dhi.io:80
+          - dhi.io:443
+          - archive.ubuntu.com:80
+          - security.ubuntu.com:80
+          - ports.ubuntu.com:80
+          - cli.github.com:443
+          - download.docker.com:443
+      runtime:
+        allow:
+          # git and gh.
+          - github.com:443
+          - api.github.com:443
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        # Claude Code's image sets permissions.defaultMode to bypassPermissions in the user settings, so that a session
+        # nobody watches never waits for an answer. Auto mode doesn't wait either, but a classifier checks each action
+        # first and blocks the risky ones, such as a force push or sending the checkout's files somewhere. The mode is
+        # set at every start, as the image's settings may come back. A session started with a mode of its own, e.g.
+        # claude -p --permission-mode bypassPermissions, keeps that mode, and so does a resumed one. jq writes to a new
+        # file, which is copied over the settings rather than moved, to keep the file's mode, so a failed jq leaves the
+        # settings as they were. Vibe's image has no Claude Code, and the hook does nothing there.
+        - command: |
+            set -e
+            settings="$HOME/.claude/settings.json"
+            if [ -x "$HOME/.local/bin/claude" ]; then
+              mkdir -p "$(dirname "$settings")"
+              [ -s "$settings" ] || echo '{}' > "$settings"
+              jq '.permissions.defaultMode = "auto"' "$settings" > "$settings.new"
+              cat "$settings.new" > "$settings"
+              rm "$settings.new"
+            fi

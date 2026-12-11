@@ -1,0 +1,34 @@
+# Checks that a repository's copies of the shared files, the skills and the shared conventions in AGENTS.md, are the same
+# as on main of the-backend-project/agents (see "Shared conventions and skills" in the README). The other repositories
+# of the organization call it from a workflow of their own:
+#
+#   jobs:
+#     shared-files:
+#       uses: the-backend-project/agents/.github/workflows/check-shared-files.yml@main
+name: Check the shared files
+
+on:
+  workflow_call:
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+        with:
+          path: repository
+      # In a pull request on agents itself, this is the pull request's version, which then checks its own AGENTS.md.
+      - name: Checkout the-backend-project/agents
+        uses: actions/checkout@v7
+        with:
+          repository: the-backend-project/agents
+          ref: ${{ github.repository == 'the-backend-project/agents' && github.sha || 'main' }}
+          path: agents
+      - name: Compare the copies with the-backend-project/agents
+        run: agents/bin/sync-shared-files.sh --check repository
