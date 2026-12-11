@@ -9,8 +9,9 @@ This repository holds what the agents need in every repository of the organizati
 
 - The [`/fix` skill](#the-fix-skill) and the conventions that every repository's agents follow, which each repository
   copies (see [Shared conventions and skills](#shared-conventions-and-skills)).
-- The [kits](#sandboxing) for running the agents in a Docker Sandbox: [base](kits/base), which every sandbox has, and
-  [vibe-acp](kits/vibe-acp), [intellij-mcp](kits/intellij-mcp) and [web](kits/web), which you add when you want them.
+- The [kits](#sandboxing) for running the agents in a Docker Sandbox, in [docker-sbx](docker-sbx):
+  [base](docker-sbx/base), which every sandbox has, and [vibe-acp](docker-sbx/vibe-acp),
+  [intellij-mcp](docker-sbx/intellij-mcp) and [web](docker-sbx/web), which you add when you want them.
 
 What only one repository needs stays in that repository: how to build and test it in its `AGENTS.md`, its own skills,
 and a kit with its toolchain, such as `backend`'s Java kit, described in
@@ -195,13 +196,14 @@ What goes into a sandbox is described by [kits](https://docs.docker.com/ai/sandb
 and configuration, such as the network rules, described in a YAML file. A sandbox is created from the kit of its agent,
 and further kits can be added to it. Both agents run the same way here, with these kits:
 
-- [kits/base](kits/base), in every sandbox, allows GitHub, which `git`, `gh` and the `/fix` skill need, and, while the
-  sandbox is installed, the package sources of the agents' images, for the install hooks of the other kits. It makes
-  auto mode Claude Code's default, see [What the agents can do in the sandbox](#what-the-agents-can-do-in-the-sandbox).
+- [docker-sbx/base](docker-sbx/base), in every sandbox, allows GitHub, which `git`, `gh` and the `/fix` skill need,
+  and, while the sandbox is installed, the package sources of the agents' images, for the install hooks of the other
+  kits. It makes auto mode Claude Code's default, see
+  [What the agents can do in the sandbox](#what-the-agents-can-do-in-the-sandbox).
 - The kit of each repository whose code the agent builds and tests, with its toolchain and the hosts it needs, such as
   `backend`'s Java kit, with the JDK, Maven, and the hosts and test databases its build needs.
-- [kits/vibe-acp](kits/vibe-acp), [kits/intellij-mcp](kits/intellij-mcp) and [kits/web](kits/web), when you want them,
-  as described below.
+- [docker-sbx/vibe-acp](docker-sbx/vibe-acp), [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp) and
+  [docker-sbx/web](docker-sbx/web), when you want them, as described below.
 
 Each agent's own kit allows its own API.
 
@@ -253,13 +255,14 @@ on, here `backend`'s. The directory is created if it doesn't exist:
 
 ```shell
 repos=~/repos              # the main checkouts and their worktrees
-base='git+https://github.com/the-backend-project/agents.git#ref=main&dir=kits/base'
+base='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/base'
 java='git+https://github.com/the-backend-project/backend.git#ref=main&dir=.agents/sandbox/java'
 mkdir -p "$repos"
 ```
 
 The kits are taken from `main` on GitHub rather than from a checkout, which the agent can change. A local path such as
-`./kits/base` works too, e.g. to try a change to a kit, but then an agent in an earlier sandbox could have changed it.
+`./docker-sbx/base` works too, e.g. to try a change to a kit, but then an agent in an earlier sandbox could have
+changed it.
 
 ### Without ACP
 
@@ -301,12 +304,12 @@ latest, and Docker publishes a release for each release of the adapter.
 sbx create --name backend-claude --kit "$base" --kit "$java" --kit sbx/claude-acp claude "$repos" "$editor_worktrees"
 ```
 
-**Mistral Vibe:** [kits/vibe-acp](kits/vibe-acp) adds Vibe's server, `/opt/vibe-acp/vibe-acp`, in a newer release than
-the `vibe-acp` of Vibe's image, which comes first on the PATH. The kit also makes `auto-approve` Vibe's default agent in
-the sandbox, as `vibe-acp` has no option for it.
+**Mistral Vibe:** [docker-sbx/vibe-acp](docker-sbx/vibe-acp) adds Vibe's server, `/opt/vibe-acp/vibe-acp`, in a
+newer release than the `vibe-acp` of Vibe's image, which comes first on the PATH. The kit also makes `auto-approve`
+Vibe's default agent in the sandbox, as `vibe-acp` has no option for it.
 
 ```shell
-vibe_acp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=kits/vibe-acp'
+vibe_acp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-acp'
 sbx create --name backend-vibe --kit "$base" --kit "$java" --kit "$vibe_acp" sbx/vibe "$repos" "$editor_worktrees"
 ```
 
@@ -425,13 +428,13 @@ approval ls` shows for it, which a blocked request leaves behind.
 IntelliJ IDEA's MCP server (Settings > AI > MCP Server) gives agents the IDE's tools, such as finding symbols, the
 problems of a file, inspections, renaming, run configurations, the debugger and the database tools. Besides the
 program that `use_idea_mcp` starts, it answers over HTTP on the host, which the sandbox can reach. The kit
-[kits/intellij-mcp](kits/intellij-mcp) allows its port, 64342, and at every start of the sandbox adds it as `intellij`,
-at `http://host.docker.internal:64342/stream`, to the user configuration of the agent the sandbox has: with
-`claude mcp add` for Claude Code, and in `~/.vibe/config.toml` for Vibe. Add it to either sandbox with a further `--kit`
-when you create it, or later, and restart the sandbox:
+[docker-sbx/intellij-mcp](docker-sbx/intellij-mcp) allows its port, 64342, and at every start of the sandbox adds it
+as `intellij`, at `http://host.docker.internal:64342/stream`, to the user configuration of the agent the sandbox has:
+with `claude mcp add` for Claude Code, and in `~/.vibe/config.toml` for Vibe. Add it to either sandbox with a further
+`--kit` when you create it, or later, and restart the sandbox:
 
 ```shell
-sbx kit add backend-claude 'git+https://github.com/the-backend-project/agents.git#ref=main&dir=kits/intellij-mcp'
+sbx kit add backend-claude 'git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/intellij-mcp'
 ```
 
 The tools act in the IDE on the host, outside the sandbox: they can change the project's files, run its run
@@ -495,11 +498,11 @@ If the organization moves to GitHub Team, organization rulesets that target all 
 The sandbox keeps the host safe, and the role of the agent's GitHub account limits what it can do on GitHub: with Write,
 it can't change the rules of `main` (see [Setting up the sandboxes](#setting-up-the-sandboxes)). Then letting the
 sandbox reach the web, so that the agent can read documentation without your approving each site, adds little risk.
-The kit [kits/web](kits/web) allows every host on ports 443 and 80, the ports of the web. Add it like the other kits,
-when you create the sandbox or later, and accept the wider network rules that `sbx` shows you:
+The kit [docker-sbx/web](docker-sbx/web) allows every host on ports 443 and 80, the ports of the web. Add it like
+the other kits, when you create the sandbox or later, and accept the wider network rules that `sbx` shows you:
 
 ```shell
-sbx kit add backend-claude 'git+https://github.com/the-backend-project/agents.git#ref=main&dir=kits/web'
+sbx kit add backend-claude 'git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/web'
 ```
 
 `sbx kit add` recreates the sandbox's container, so the rules apply without a restart. The `deny-all` policy set in the
