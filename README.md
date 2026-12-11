@@ -256,7 +256,7 @@ on, here `backend`'s. The directory is created if it doesn't exist:
 ```shell
 repos=~/repos              # the main checkouts and their worktrees
 base='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/base'
-java='git+https://github.com/the-backend-project/backend.git#ref=main&dir=.agents/sandbox/java'
+java='git+https://github.com/the-backend-project/backend.git#ref=main&dir=.agents/docker-sbx/java'
 mkdir -p "$repos"
 ```
 
