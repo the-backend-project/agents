@@ -201,7 +201,8 @@ and further kits can be added to it. Both agents run the same way here, with the
   kits. It makes auto mode Claude Code's default, see
   [What the agents can do in the sandbox](#what-the-agents-can-do-in-the-sandbox).
 - The kit of each repository whose code the agent builds and tests, with its toolchain and the hosts it needs, such as
-  `backend`'s Java kit, with the JDK, Maven, and the hosts and test databases its build needs.
+  `backend`'s Java kit, with the JDK, Maven, and the hosts its build needs, such as the registries of the images of its
+  test databases, which run in the sandbox's own Docker.
 - [docker-sbx/vibe-acp](docker-sbx/vibe-acp), [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp) and
   [docker-sbx/web](docker-sbx/web), when you want them, as described below.
 
@@ -227,8 +228,6 @@ Docker Desktop nor Docker Engine. Once per machine:
     sbx settings set kit.allowedSources '["docker.io/","dhi.io/","git+https://github.com/the-backend-project/"]'
     ```
 
-3. Do what the kits of the repositories ask for on the host, such as starting `backend`'s test databases.
-
 ## Creating the sandbox
 
 Create a sandbox for each agent, in one of the two ways below: for the agent's terminal UI only, or also for an editor
@@ -251,7 +250,10 @@ that talks to agents over ACP.
 > git user. It starts with empty caches, such as Maven's repository.
 
 Set the directory and the kits for the commands below, with your own path and the kits of the repositories you work
-on, here `backend`'s. The directory is created if it doesn't exist:
+on, here `backend`'s. The directory is created if it doesn't exist. `backend`'s test databases need the sandbox to
+have 4K memory pages, which `--page-size 4k` gives it on Apple silicon, from sbx 0.55 (see
+[The test databases](https://the-backend-project.github.io/backend/coding-agents/#the-test-databases)). The page size is
+fixed when the sandbox is created, like its workspaces.
 
 ```shell
 repos=~/repos              # the main checkouts and their worktrees
@@ -272,13 +274,13 @@ repositories:
 **Claude Code:**
 
 ```shell
-sbx create --name backend-claude --kit "$base" --kit "$java" claude "$repos"
+sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" claude "$repos"
 ```
 
 **Mistral Vibe:**
 
 ```shell
-sbx create --name backend-vibe --kit "$base" --kit "$java" sbx/vibe "$repos"
+sbx create --name backend-vibe --page-size 4k --kit "$base" --kit "$java" sbx/vibe "$repos"
 ```
 
 ### With ACP
@@ -301,7 +303,7 @@ version of Claude Code as the terminal UI. Don't pin a version, as for Vibe's im
 latest, and Docker publishes a release for each release of the adapter.
 
 ```shell
-sbx create --name backend-claude --kit "$base" --kit "$java" --kit sbx/claude-acp claude "$repos" "$editor_worktrees"
+sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit sbx/claude-acp claude "$repos" "$editor_worktrees"
 ```
 
 **Mistral Vibe:** [docker-sbx/vibe-acp](docker-sbx/vibe-acp) adds Vibe's server, `/opt/vibe-acp/vibe-acp`, in a
@@ -310,7 +312,7 @@ Vibe's default agent in the sandbox, as `vibe-acp` has no option for it.
 
 ```shell
 vibe_acp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-acp'
-sbx create --name backend-vibe --kit "$base" --kit "$java" --kit "$vibe_acp" sbx/vibe "$repos" "$editor_worktrees"
+sbx create --name backend-vibe --page-size 4k --kit "$base" --kit "$java" --kit "$vibe_acp" sbx/vibe "$repos" "$editor_worktrees"
 ```
 
 The terminal UI works in these sandboxes too. A sandbox created without ACP gets its ACP kit later with
@@ -530,5 +532,5 @@ where such instructions could do harm:
   deny the port, for `localhost` and for the address `127.0.0.1`, which also catches other names for that address (see
   `sbx policy deny network --help`). A kit can't be taken out of a sandbox again: that takes `sbx rm` and creating the
   sandbox anew.
-- A repository's kit can open more, such as the ports of `backend`'s test databases on the host, which its
-  documentation describes.
+- A repository's kit can open more, such as the registries from which `backend`'s kit lets the agent pull images and
+  run them in the sandbox's Docker, which its documentation describes.
