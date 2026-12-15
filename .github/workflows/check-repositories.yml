@@ -42,7 +42,7 @@ jobs:
           README: https://github.com/${{ github.repository }}#repository-settings-and-rulesets
         run: |
           if [ ! -s "$RUNNER_TEMP/differences.md" ]; then
-            echo "Every repository has the standard settings and rulesets"
+            echo "Every repository has the standard rulesets"
             exit 0
           fi
           {
