@@ -119,6 +119,12 @@ if $check; then
   exit 0
 fi
 
+# GitHub answers a change it doesn't allow with Not Found, which doesn't say why
+permission=$(gh repo view "$OWNER/$repo" --json viewerPermission --jq .viewerPermission)
+if [ "$permission" != ADMIN ]; then
+  echo "Setting up $OWNER/$repo needs admin rights on it, and $(gh api user --jq .login) has $permission." >&2
+  exit 2
+fi
 gh api -X PATCH "repos/$OWNER/$repo" --input "$standard/settings.json" > /dev/null
 echo "Set the pull request settings of $OWNER/$repo"
 for file in "$standard"/rulesets/*.json; do
