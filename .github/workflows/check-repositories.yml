@@ -1,0 +1,63 @@
+# Compares every repository of the organization that isn't archived with the standard rulesets in repositories/, and
+# keeps an issue labelled repository-settings that lists where they differ (see "Repository settings and rulesets" in
+# the README). The organization's plan doesn't enforce organization rulesets, so each repository has its own, set up by
+# bin/set-up-repository.sh, and this notices when one is changed or a new repository isn't set up. The pull request
+# settings are left out: GitHub shows them only to a token that can push to the repository, which the job's token can't
+# for the other repositories.
+name: Check the repositories
+
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Reading the rulesets of the organization's public repositories needs no more than the job's token
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Compare the repositories with the standard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch "$RUNNER_TEMP/differences.md"
+          for repo in $(gh repo list the-backend-project --no-archived --limit 1000 --json name --jq '.[].name' | sort); do
+            # Exits with 1 where the repository differs, which is reported, and with 2 where it fails
+            status=0
+            bin/set-up-repository.sh --check --rulesets-only "$repo" >> "$RUNNER_TEMP/differences.md" || status=$?
+            [ "$status" -le 1 ]
+          done
+          cat "$RUNNER_TEMP/differences.md"
+      # Keeps a single open issue: creates it, or updates its list if the list changed. Without differences nothing is
+      # done, and an open issue is left to whoever sets the repositories up, who closes it.
+      - name: Create or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STANDARD: https://github.com/${{ github.repository }}/tree/main/repositories
+          README: https://github.com/${{ github.repository }}#repository-settings-and-rulesets
+        run: |
+          if [ ! -s "$RUNNER_TEMP/differences.md" ]; then
+            echo "Every repository has the standard rulesets"
+            exit 0
+          fi
+          {
+            echo "These repositories differ from the [standard rulesets]($STANDARD):"
+            echo
+            cat "$RUNNER_TEMP/differences.md"
+            echo
+            echo "An owner of the organization sets a repository up with \`bin/set-up-repository.sh <repo>\`, or, if the standard is what should change, changes it in a pull request. See [Repository settings and rulesets]($README). This list is refreshed daily."
+          } > "$RUNNER_TEMP/body.md"
+          gh label create repository-settings --color d93f0b --description 'Repositories that differ from the standard settings and rulesets' 2>/dev/null || true
+          issue=$(gh issue list --label repository-settings --state open --json number --jq '.[0].number // empty')
+          if [ -z "$issue" ]; then
+            gh issue create --title 'Set up the repositories that differ from the standard' --label repository-settings --body-file "$RUNNER_TEMP/body.md"
+          elif [ "$(gh issue view "$issue" --json body --jq .body)" != "$(cat "$RUNNER_TEMP/body.md")" ]; then
+            gh issue edit "$issue" --body-file "$RUNNER_TEMP/body.md"
+          else
+            echo "Issue #$issue is up to date"
+          fi
