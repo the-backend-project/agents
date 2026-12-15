@@ -6,6 +6,16 @@
 #
 # The shared files are the skills in SKILLS, copied whole, and the part of AGENTS.md between the markers BEGIN and END,
 # which replaces the same part of the other checkout's AGENTS.md. The rest of that AGENTS.md is the repository's own.
+#
+# Without --check, it also sets up what a repository needs to use the shared files, where it is missing, so that a new
+# repository needs nothing else:
+#
+# - AGENTS.md, with a heading, or the shared part added at the end of an AGENTS.md that doesn't have it yet.
+# - CLAUDE.md, with @AGENTS.md, through which Claude Code reads AGENTS.md.
+# - The symbolic link .claude/skills to .agents/skills, through which Claude Code finds the skills.
+# - The workflow .github/workflows/check-shared-files.yml, which runs the check on the repository's pull requests.
+#
+# With --check, it also fails where CLAUDE.md or .claude/skills is missing.
 set -euo pipefail
 
 SKILLS=(fix)
@@ -55,6 +65,13 @@ if ! shared_part "$source_agents" > "$shared"; then
   printf '%s\n%s\n' "$BEGIN" "$END" >&2
   exit 1
 fi
+if ! $check && [ ! -f "$target_agents" ]; then
+  { echo '# Conventions for coding agents'; echo; cat "$shared"; } > "$target_agents"
+  echo "Created $target_agents. Add what only this repository needs above the shared conventions."
+elif ! $check && ! grep -qxF -e "$BEGIN" -e "$END" "$target_agents"; then
+  { echo; cat "$shared"; } >> "$target_agents"
+  echo "Added the shared conventions at the end of $target_agents. Remove any older copy of them above it."
+fi
 if [ ! -f "$target_agents" ] || ! shared_part "$target_agents" > /dev/null; then
   echo "$target_agents must have each of these lines once, in this order, around the shared conventions:" >&2
   printf '%s\n%s\n' "$BEGIN" "$END" >&2
@@ -62,6 +79,47 @@ if [ ! -f "$target_agents" ] || ! shared_part "$target_agents" > /dev/null; then
 fi
 
 differs=false
+target_claude="$target_dir/CLAUDE.md"
+if [ ! -e "$target_claude" ] && ! $check; then
+  echo '@AGENTS.md' > "$target_claude"
+  echo "Created $target_claude"
+fi
+if ! grep -qxF '@AGENTS.md' "$target_claude" 2> /dev/null; then
+  echo "$target_claude must have the line @AGENTS.md, for Claude Code to read AGENTS.md." >&2
+  differs=true
+fi
+target_link="$target_dir/.claude/skills"
+if [ ! -e "$target_link" ] && [ ! -L "$target_link" ] && ! $check; then
+  mkdir -p "$(dirname "$target_link")"
+  ln -s ../.agents/skills "$target_link"
+  echo "Created the symbolic link $target_link"
+fi
+if [ "$(readlink "$target_link")" != ../.agents/skills ]; then
+  echo "$target_link must be a symbolic link to ../.agents/skills, for Claude Code to find the skills." >&2
+  differs=true
+fi
+target_workflow="$target_dir/.github/workflows/check-shared-files.yml"
+if [ ! -e "$target_workflow" ] && ! $check; then
+  mkdir -p "$(dirname "$target_workflow")"
+  cat > "$target_workflow" <<'EOF'
+# Checks that the copies of the files shared by the repositories of the organization, the /fix skill and the shared
+# conventions in AGENTS.md, are the same as in the-backend-project/agents, where they are changed.
+name: Check the shared files
+
+on:
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  shared-files:
+    uses: the-backend-project/agents/.github/workflows/check-shared-files.yml@main
+EOF
+  echo "Created $target_workflow"
+fi
+
 for skill in "${SKILLS[@]}"; do
   source_skill="$source_dir/.agents/skills/$skill"
   target_skill="$target_dir/.agents/skills/$skill"
@@ -87,9 +145,14 @@ if $check; then
     echo "bin/sync-shared-files.sh <checkout of this repository>." >&2
     exit 1
   fi
-elif [ "$source_agents" != "$target_agents" ]; then
-  updated=$(mktemp)
-  with_shared_part "$target_agents" "$shared" > "$updated"
-  cat "$updated" > "$target_agents"
-  rm "$updated"
+else
+  if [ "$source_agents" != "$target_agents" ]; then
+    updated=$(mktemp)
+    with_shared_part "$target_agents" "$shared" > "$updated"
+    cat "$updated" > "$target_agents"
+    rm "$updated"
+  fi
+  if $differs; then
+    exit 1
+  fi
 fi
