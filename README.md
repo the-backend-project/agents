@@ -73,10 +73,18 @@ git pull
 bin/sync-shared-files.sh ~/repos/worktrees/<repository>-<branch>
 ```
 
-To start, a repository's `AGENTS.md` needs the two marker lines, with nothing or the old conventions between them, and
-a `CLAUDE.md` with `@AGENTS.md` for Claude Code. The workflow [check-shared-files](.github/workflows/check-shared-files.yml)
-compares the copies with `main` of this repository and fails where they differ. Each repository runs it on its pull
-requests, from a workflow of its own:
+The same command sets up a repository that doesn't use the shared files yet, such as a new one, by adding what is
+missing:
+
+- `AGENTS.md`, or, in an `AGENTS.md` without the marker lines, the shared part at its end. Remove any older copy of the
+  conventions above it, and add what only the repository needs, such as how to build and test it.
+- `CLAUDE.md` with `@AGENTS.md`, through which Claude Code reads `AGENTS.md`.
+- The symbolic link `.claude/skills` to `.agents/skills`.
+- The workflow below.
+
+The workflow [check-shared-files](.github/workflows/check-shared-files.yml) compares the copies with `main` of this
+repository and fails where they differ, or where `CLAUDE.md` or `.claude/skills` is missing. Each repository runs it
+on its pull requests, from a workflow of its own, `.github/workflows/check-shared-files.yml`:
 
 ```yaml
 name: Check the shared files
@@ -468,6 +476,9 @@ aren't affected, as the agent has only Write there.
 
 The agent clones the new repository next to the other main checkouts, where the sandbox has it and you have it on
 the host too (see [Working on a group of repositories](#working-on-a-group-of-repositories)).
+Its first commits get the shared conventions and skills from
+[bin/sync-shared-files.sh](bin/sync-shared-files.sh), which also adds the files a repository needs to use them (see
+[Shared conventions and skills](#shared-conventions-and-skills)).
 
 To take a repository over, an owner, here with `gh`:
 
