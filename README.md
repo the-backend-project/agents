@@ -12,6 +12,8 @@ This repository holds what the agents need in every repository of the organizati
 - The [kits](#sandboxing) for running the agents in a Docker Sandbox, in [docker-sbx](docker-sbx):
   [base](docker-sbx/base), which every sandbox has, and [vibe-acp](docker-sbx/vibe-acp),
   [intellij-mcp](docker-sbx/intellij-mcp) and [web](docker-sbx/web), which you add when you want them.
+- The [settings and rulesets](#repository-settings-and-rulesets) that every repository of the organization has, in
+  [repositories](repositories), with the script that sets a repository up and the workflow that checks them all.
 
 What only one repository needs stays in that repository: how to build and test it in its `AGENTS.md`, its own skills,
 and a kit with its toolchain, such as `backend`'s Java kit, described in
@@ -475,23 +477,44 @@ To take a repository over, an owner, here with `gh`:
     gh api -X PUT repos/the-backend-project/<repo>/collaborators/<agent> -f permission=push
     ```
 
-2. Adds the rulesets that `backend` has. `gh api repos/the-backend-project/backend/rulesets` lists them. Export each
-   one without the fields that belong to `backend`'s ruleset, and create it in the new repository:
-
-    ```shell
-    gh api repos/the-backend-project/backend/rulesets/<id> \
-      --jq 'del(.id, .node_id, .source, .source_type, ._links, .created_at, .updated_at, .current_user_can_bypass)' \
-      > ruleset.json
-    gh api -X POST repos/the-backend-project/<repo>/rulesets --input ruleset.json
-    ```
-
-    The ruleset that requires status checks has to name the new repository's own checks: edit
-    `required_status_checks` in the file before creating it.
+2. Gives it the organization's pull request settings and rulesets, with the checks it requires, as described in
+   [Repository settings and rulesets](#repository-settings-and-rulesets).
 
 3. Checks what the agent could change while it was admin: the repository's settings, collaborators, deploy keys,
    webhooks and secrets.
 
 If the organization moves to GitHub Team, organization rulesets that target all repositories can replace the takeover.
+
+## Repository settings and rulesets
+
+Every repository of the organization that isn't archived has the same pull request settings and rulesets, kept in
+[repositories](repositories):
+
+- [settings.json](repositories/settings.json): only squash merging, with the pull request's title as the commit's title
+  and a blank body, and auto-merge, deleting head branches and updating branches turned on.
+- [rulesets](repositories/rulesets), for `main`: a pull request with one approval, whose approval a new push dismisses,
+  and only squash merging; the required status checks; and no deletion or force push.
+- [required-checks.json](repositories/required-checks.json): the checks each repository requires, the only part that
+  differs between them. A check is named as the pull request lists it, such as `build`, or `shared-files / check` for
+  a job of a reusable workflow. A job of a matrix reports one check per combination, such as `build (mssql)`, and when
+  it is skipped a single `build` instead, so a matrix job can only be required through a job that needs it. A skipped
+  job, such as one that only runs when its files changed, counts as passed.
+
+An owner of the organization sets a repository up, or brings it back to the standard, with
+[bin/set-up-repository.sh](bin/set-up-repository.sh), which needs the repository in `required-checks.json`:
+
+```shell
+bin/set-up-repository.sh <repo>
+```
+
+It sets the pull request settings, and creates each ruleset, or updates the one of the same name, with the
+repository's checks. It leaves the bypass list of an existing ruleset as it is, which only admins can see. With
+`--check` it changes nothing and lists where the repository differs, which needs only read access.
+
+The workflow [Check the repositories](.github/workflows/check-repositories.yml) runs that check every day on each
+repository that isn't archived, and keeps an issue labelled `repository-settings` that lists the differences, such as a
+ruleset changed by hand or a new repository not yet set up. To change the standard, change the files in a pull request,
+then set up every repository again.
 
 ## Letting the sandbox reach the web
 

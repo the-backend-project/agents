@@ -1,0 +1,8 @@
+{
+  ".github": [],
+  "agents": ["check"],
+  "backend": ["changes", "hello-world", "identity-provider"],
+  "kibitzer": ["build", "images"],
+  "ncpeh-demo": ["build", "images"],
+  "transport-kafka": ["build"]
+}
