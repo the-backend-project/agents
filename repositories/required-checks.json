@@ -1,7 +1,7 @@
 {
   ".github": [],
   "agents": ["check"],
-  "backend": ["changes", "hello-world", "identity-provider"],
+  "backend": ["changes", "hello-world", "identity-provider", "verified"],
   "kibitzer": ["build", "images"],
   "ncpeh-demo": ["build", "images"],
   "transport-kafka": ["build"]
