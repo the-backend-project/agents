@@ -520,11 +520,16 @@ bin/set-up-repository.sh <repo>
 
 It sets the pull request settings, and creates each ruleset, or updates the one of the same name, with the
 repository's checks. It leaves the bypass list of an existing ruleset as it is, which only admins can see. With
-`--check` it changes nothing and lists where the repository differs, which needs only read access.
+`--check` it changes nothing and lists where the repository differs. GitHub shows the pull request settings only to an
+account that can push to the repository, so `--check --rulesets-only` compares only the rulesets, which needs only
+read access.
 
-The workflow [Check the repositories](.github/workflows/check-repositories.yml) runs that check every day on each
-repository that isn't archived, and keeps an issue labelled `repository-settings` that lists the differences, such as a
-ruleset changed by hand or a new repository not yet set up. To change the standard, change the files in a pull request,
+The workflow [Check the repositories](.github/workflows/check-repositories.yml) runs `--check --rulesets-only` every
+day on each repository that isn't archived, and keeps an issue labelled `repository-settings` that lists the
+differences, such as a ruleset changed by hand or a new repository not yet set up. Its token can't read the pull
+request settings of the other repositories, so to check those, an owner runs `--check` with their own login.
+A token that could read them would also have to be able to push to every repository, which a daily check that only
+reads shouldn't hold. To change the standard, change the files in a pull request,
 then set up every repository again.
 
 ## Letting the sandbox reach the web

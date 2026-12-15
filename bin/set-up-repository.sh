@@ -2,7 +2,7 @@
 # Gives a repository of the-backend-project the organization's standard pull request settings and rulesets, or with
 # --check, only compares the repository with the standard and fails where it differs.
 #
-#   bin/set-up-repository.sh [--check] <repo>
+#   bin/set-up-repository.sh [--check [--rulesets-only]] <repo>
 #
 # The standard is in repositories/ (see "Repository settings and rulesets" in the README):
 #
@@ -12,8 +12,10 @@
 # - required-checks.json: the checks each repository requires, put into main-require-status-checks-to-pass. A
 #   repository that isn't listed there isn't set up.
 #
-# Setting up needs admin rights on the repository; checking needs only read access. The bypass list of a ruleset is only
-# shown to admins, so neither sets nor compares it: an existing ruleset keeps its own.
+# Setting up needs admin rights on the repository. Checking the rulesets needs only read access, but GitHub shows the
+# pull request settings only to a token that can push to the repository, so --rulesets-only leaves them out, as the
+# workflow Check the repositories does. The bypass list of a ruleset is only shown to admins, so neither sets nor
+# compares it: an existing ruleset keeps its own.
 #
 # With --check, the differences are printed as a Markdown list, for the issue that the workflow Check the repositories
 # opens. The script exits with 1 when the repository differs, and with 2 when it fails, e.g. as GitHub can't be read.
@@ -25,14 +27,19 @@ OWNER=the-backend-project
 VOLATILE='del(.id, .node_id, .source, .source_type, ._links, .created_at, .updated_at, .current_user_can_bypass, .bypass_actors)'
 
 usage() {
-  echo "usage: $0 [--check] <repo>" >&2
+  echo "usage: $0 [--check [--rulesets-only]] <repo>" >&2
   exit 2
 }
 
 check=false
+rulesets_only=false
 if [ "${1:-}" = --check ]; then
   check=true
   shift
+  if [ "${1:-}" = --rulesets-only ]; then
+    rulesets_only=true
+    shift
+  fi
 fi
 [ $# -eq 1 ] || usage
 repo=$1
@@ -75,18 +82,21 @@ ruleset_id() {
 
 if $check; then
   differs=false
-  repository=$(gh api "repos/$OWNER/$repo")
-  while IFS=$'\t' read -r field want; do
-    have=$(jq -r --arg field "$field" '.[$field] | tostring' <<< "$repository")
-    if [ "$have" = null ]; then
-      echo "Can't read $field of $OWNER/$repo: the token needs read access to the repository" >&2
-      exit 2
-    fi
-    if [ "$have" != "$want" ]; then
-      echo "- \`$repo\`: \`$field\` is \`$have\`, the standard is \`$want\`."
-      differs=true
-    fi
-  done < <(jq -r 'to_entries[] | [.key, (.value | tostring)] | @tsv' "$standard/settings.json")
+  if ! $rulesets_only; then
+    repository=$(gh api "repos/$OWNER/$repo")
+    while IFS=$'\t' read -r field want; do
+      have=$(jq -r --arg field "$field" '.[$field] | tostring' <<< "$repository")
+      if [ "$have" = null ]; then
+        echo "Can't read $field of $OWNER/$repo: GitHub shows it only to a token that can push to the repository." >&2
+        echo "Check only the rulesets with --rulesets-only." >&2
+        exit 2
+      fi
+      if [ "$have" != "$want" ]; then
+        echo "- \`$repo\`: \`$field\` is \`$have\`, the standard is \`$want\`."
+        differs=true
+      fi
+    done < <(jq -r 'to_entries[] | [.key, (.value | tostring)] | @tsv' "$standard/settings.json")
+  fi
 
   names=()
   for file in "$standard"/rulesets/*.json; do

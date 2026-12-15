@@ -1,8 +1,9 @@
-# Compares every repository of the organization that isn't archived with the standard pull request settings and rulesets
-# in repositories/, and keeps an issue labelled repository-settings that lists where they differ (see "Repository
-# settings and rulesets" in the README). The organization's plan doesn't enforce organization rulesets, so each
-# repository has its own, set up by bin/set-up-repository.sh, and this notices when one is changed or a new repository
-# isn't set up.
+# Compares every repository of the organization that isn't archived with the standard rulesets in repositories/, and
+# keeps an issue labelled repository-settings that lists where they differ (see "Repository settings and rulesets" in
+# the README). The organization's plan doesn't enforce organization rulesets, so each repository has its own, set up by
+# bin/set-up-repository.sh, and this notices when one is changed or a new repository isn't set up. The pull request
+# settings are left out: GitHub shows them only to a token that can push to the repository, which the job's token can't
+# for the other repositories.
 name: Check the repositories
 
 on:
@@ -13,7 +14,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Reading the settings and rulesets of the organization's public repositories needs no more than the job's token
+    # Reading the rulesets of the organization's public repositories needs no more than the job's token
     permissions:
       contents: read
       issues: write
@@ -28,7 +29,7 @@ jobs:
           for repo in $(gh repo list the-backend-project --no-archived --limit 1000 --json name --jq '.[].name' | sort); do
             # Exits with 1 where the repository differs, which is reported, and with 2 where it fails
             status=0
-            bin/set-up-repository.sh --check "$repo" >> "$RUNNER_TEMP/differences.md" || status=$?
+            bin/set-up-repository.sh --check --rulesets-only "$repo" >> "$RUNNER_TEMP/differences.md" || status=$?
             [ "$status" -le 1 ]
           done
           cat "$RUNNER_TEMP/differences.md"
@@ -45,7 +46,7 @@ jobs:
             exit 0
           fi
           {
-            echo "These repositories differ from the [standard pull request settings and rulesets]($STANDARD):"
+            echo "These repositories differ from the [standard rulesets]($STANDARD):"
             echo
             cat "$RUNNER_TEMP/differences.md"
             echo
