@@ -61,6 +61,9 @@ the commit whose build was checked and starts the notes at the last release.
    git worktree add --no-track -b release-V <worktree-dir>/<repository>-release-V <base>/main
    ```
 
+   With V in the names if the user gave it, or `release` in place of `release-V`
+   if not.
+
    If `git status` shows changes, they may be the user's: stop, and ask the user to
    commit or move them, or to start you in a fresh worktree. Commits on the
    worktree's branch stay where they are: step 6 starts a branch of its own from
@@ -83,6 +86,20 @@ the commit whose build was checked and starts the notes at the last release.
    If it doesn't print both files, the repository has no library to release, or
    publishes it another way: stop, and tell the user what is missing. Don't create a
    release there, since a release and its tag are public as soon as they exist.
+
+   Step 6 runs Maven after the release, when it can't be taken back, so check now
+   that Maven can read the project in the worktree:
+
+   ```sh
+   mvn -B -q -N validate
+   ```
+
+   If it fails, stop before releasing and tell the user why. A project whose
+   parent or dependencies come from GitHub Packages, such as a pom whose `<parent>`
+   is `backend-parent`, needs a token for it: in a sandbox the kit
+   [github-packages](https://github.com/the-backend-project/agents#reading-from-github-packages),
+   outside one a `settings.xml` with the credentials of the repository the pom
+   names. Maven then fails with `401 Unauthorized`.
 
    If the user
    named pull requests or issues that the release must have, check that each is in
@@ -181,18 +198,7 @@ the commit whose build was checked and starts the notes at the last release.
    where the repository documents such conventions, as `backend`'s
    `docs/deployment.md` does.
 
-   If the user gave a version, check that it is higher than the last release and
-   isn't taken, by a tag or by a release, a draft included, and use it:
-
-   ```sh
-   git tag -l V
-   gh release view V --repo <repo> --json tagName,isDraft
-   ```
-
-   The first should print nothing, and the second fail with "release not found".
-
-   Otherwise ask the user, with the agent's tool for asking the user questions if
-   it has one, and propose:
+   Work out the version these changes call for, whether or not the user gave one:
 
    - While below 1.0.0: the next minor version (`0.5.0` → `0.6.0`) if there is a
      breaking change since the last release, and the next patch version (`0.5.0` →
@@ -201,8 +207,22 @@ the commit whose build was checked and starts the notes at the last release.
      version for new features, and the next patch version for fixes only.
    - With no release yet: the version on `main` without `-SNAPSHOT`.
 
-   Name the breaking changes you found, or say that there are none, so the user can
-   judge. Check the version the user chooses as above, before step 4.
+   If the user gave no version, ask them, with the agent's tool for asking the user
+   questions if it has one, and propose that one. If they gave a version lower than
+   that one, such as a patch version for a breaking change, warn them, and ask
+   whether to go on with it or take the other, before step 4: a published version
+   can't be replaced. Either way, name the breaking changes you found, or say that
+   there are none, so the user can judge.
+
+   Check that the version chosen is higher than the last release and isn't taken,
+   by a tag or by a release, a draft included:
+
+   ```sh
+   git tag -l V
+   gh release view V --repo <repo> --json tagName,isDraft
+   ```
+
+   The first should print nothing, and the second fail with "release not found".
 
 4. **Confirm, then create the release.** Preview the notes GitHub generates from
    the pull requests since the last release of step 3, written `<last-tag>`. This
@@ -257,27 +277,31 @@ the commit whose build was checked and starts the notes at the last release.
    `X.Y.Z`, the next snapshot S is `X.(Y+1).0-SNAPSHOT`, such as `0.7.0-SNAPSHOT`
    after `0.6.0`. Below, `<s>` is S in lower case, as in a branch name.
 
-   Note the name of the branch the worktree is on (`git branch --show-current`),
-   then start a new branch from `main`, named after the change, such as
-   `raise-version-to-0.7.0-snapshot`, so that nothing else on the worktree's
-   branch goes into the pull request:
+   Note the name of the branch the worktree is on (`git branch --show-current`).
+   If it prints nothing, the worktree is on a detached HEAD: note the commit
+   instead (`git rev-parse HEAD`). Then start a new branch from `main`, named after
+   the change, such as `raise-version-to-0.7.0-snapshot`, so that nothing else on
+   the worktree's branch goes into the pull request. `--no-track` keeps it from
+   tracking `main` until it is pushed:
 
    ```sh
    git fetch <base>
-   git switch -c raise-version-to-<s> <base>/main
+   git switch --no-track -c raise-version-to-<s> <base>/main
    ```
 
    `main` may have moved since step 3, for example when someone raised the version
    already, so read the project's own `<version>` in the root `pom.xml` again. If
    it is already higher than V, as after a patch release, or already S, go back to
-   the earlier branch with `git switch <previous-branch>`, delete the new one with
+   the earlier branch with `git switch <previous-branch>`, or to the commit with
+   `git switch --detach <commit>` from a detached HEAD, delete the new one with
    `git branch -D raise-version-to-<s>`, skip the rest of this step and say so.
 
    Delete the branch the worktree was on only if it was made for this session: the
-   branch `release-V` of step 1, or one an editor such as Air made when it created
-   the worktree, and only if it has no commits of its own
+   branch `release-V` or `release` of step 1, or one an editor such as Air made
+   when it created the worktree, and only if it has no commits of its own
    (`git log <base>/main..<previous-branch>` prints nothing). Never delete `main`,
-   or any other branch, which may be the user's:
+   or any other branch, which may be the user's. From a detached HEAD there is no
+   branch to delete:
 
    ```sh
    git branch -D <previous-branch>
@@ -290,10 +314,8 @@ the commit whose build was checked and starts the notes at the last release.
    mvn -B versions:set -DnewVersion=S -DgenerateBackupPoms=false
    ```
 
-   If Maven fails because the checksums of the versions plugin are missing, run it
-   again with `-Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=false`,
-   as `maven-deploy.yml` does. Don't record the plugin's checksums: the build
-   doesn't use it. `git status` should show only `pom.xml` files changed. Look for
+   Don't record the checksums of the versions plugin, if Maven resolves it: the
+   build doesn't use it. `git status` should show only `pom.xml` files changed. Look for
    the version that `main` had, as the pom named it, such as `0.6.0-SNAPSHOT`,
    anywhere else, such as in the documentation, with `git grep -n -F
    0.6.0-SNAPSHOT`, and change it where it should follow.

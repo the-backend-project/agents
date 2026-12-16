@@ -75,12 +75,15 @@ The skill [`/release`](.agents/skills/release) releases the library of a reposit
 such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/release` to have it propose a version,
 in a worktree of the repository (see [Worktrees](#worktrees)). It needs write access to the repository. The agent then:
 
-1. Checks that the repository has a `pom.xml` and the workflow `maven-deploy.yml`, and stops where it doesn't, as in
-   this repository. Then checks that what is to be released is merged, that the required checks of the pull request
-   that made the last commit of `main` passed, and that no run on that commit failed.
-2. Proposes a version if you gave none, from the pull requests since the last release: while below 1.0.0, the next
-   minor version if one of them breaks something another repository relies on, and the next patch version otherwise.
-   It names the breaking changes it found, and asks you.
+1. Checks that it runs in a worktree with no uncommitted changes, and that the repository has a `pom.xml` and the
+   workflow `maven-deploy.yml`, which this repository hasn't, and that Maven can read the project, which needs
+   [GitHub Packages](#reading-from-github-packages) where the parent pom comes from there. It stops where one of these
+   fails. Then it checks that what is to be released is merged, that the required checks of the pull request that made
+   the last commit of `main` passed, and that no run on that commit failed.
+2. Works out the version the pull requests since the last release call for: while below 1.0.0, the next minor version
+   if one of them breaks something another repository relies on, and the next patch version otherwise. It proposes
+   that version if you gave none, and warns you if you gave a lower one. It names the breaking changes it found, and
+   asks you.
 3. Shows you the tag, the commit and the release notes that GitHub generates from the pull requests, and waits for you
    to confirm. Then it creates the release on that commit, which starts the repository's workflow `maven-deploy.yml`
    that publishes the library. A published version can't be replaced, which is why it waits for you here.
