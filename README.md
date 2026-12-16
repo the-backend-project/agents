@@ -35,10 +35,9 @@ docs site or its dependency updates issue, it skips where the repository doesn't
 
 The board is shared by all the repositories, so an issue on it may belong to another repository than the worktree, as
 when JetBrains Air made the worktree from the project the session was started from. Before it changes anything, the
-agent checks that the issue belongs to the worktree's repository. If it doesn't, it tells you so and asks whether to
-stop, so that you start it in a worktree of the issue's repository, or to make the change here anyway, as for an issue
-about the `/fix` skill opened in another repository: then it acts on the issue in its own repository and opens the
-pull request in the worktree's, with `Closes <repository>#N`. The agent then:
+agent checks that the issue you named belongs to the worktree's repository. If it doesn't, it tells you so and offers
+to move the issue to the worktree's repository, as for an issue about the `/fix` skill opened in another repository.
+If you decline, it stops, and you start it in a worktree of the issue's repository. The agent then:
 
 1. Assigns the issue to you (the user `gh` is logged in as) and moves it to In Progress on the board. If someone else,
    such as another agent's account, is already assigned, it asks you first. Without write access to the repository it
@@ -120,7 +119,7 @@ them should touch the main checkout, where you may have work in progress. A
 [Git worktree](https://git-scm.com/docs/git-worktree) gives each one that: another working directory with a branch
 checked out, which shares the main checkout's repository. You create a worktree for the issue and start the agent in
 it. Started in the main checkout, `/fix` stops and asks you to start it in a worktree. Started in a worktree of another
-repository than the issue's, it asks you whether to stop (see [The `/fix` skill](#the-fix-skill)).
+repository than the issue's, it offers to move the issue there, or stops (see [The `/fix` skill](#the-fix-skill)).
 
 Keep the worktrees in a directory outside the main checkout. One directory can hold the worktrees of several
 repositories, as long as a worktree's name says which repository it belongs to.
