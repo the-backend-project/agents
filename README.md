@@ -257,10 +257,12 @@ that talks to agents over ACP.
 > Everything in these directories is visible to the agent, and can be changed by it. With the
 > [web kit](#letting-the-sandbox-reach-the-web), the agent can send all of that to the web too.
 >
-> A sandbox's workspaces are fixed when it is created. To change them, remove the sandbox with `sbx rm`, create it
-> again, with the kits it had, such as [intellij-mcp](#intellijs-tools-in-the-sandbox) and
+> A sandbox's workspaces and kits are fixed when it is created: `sbx kit add`, which added a kit to an existing
+> sandbox, is deprecated since sbx 0.56, and refuses kits that declare a credential. To change them, remove the sandbox
+> with `sbx rm`, create it again, with the kits it had, such as [intellij-mcp](#intellijs-tools-in-the-sandbox) and
 > [web](#letting-the-sandbox-reach-the-web), and [set it up](#setting-up-the-sandboxes) again, with its secrets and
-> git user. It starts with empty caches, such as Maven's repository.
+> git user. Approve again the credentials that kits such as [github-packages](#reading-from-github-packages) ask for.
+> It starts with empty caches, such as Maven's repository.
 
 Set the directory and the kits for the commands below, with your own path and the kits of the repositories you work
 on, here `backend`'s. The directory is created if it doesn't exist. `backend`'s test databases need the sandbox to
@@ -328,8 +330,8 @@ vibe_acp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=doc
 sbx create --name backend-vibe --page-size 4k --kit "$base" --kit "$java" --kit "$vibe_acp" sbx/vibe "$repos" "$editor_worktrees"
 ```
 
-The terminal UI works in these sandboxes too. A sandbox created without ACP gets its ACP kit later with
-`sbx kit add <sandbox> <kit>`.
+The terminal UI works in these sandboxes too. To give a sandbox created without ACP its ACP kit, remove it with
+`sbx rm` and create it again as above (see the note in [Creating the sandbox](#creating-the-sandbox)).
 
 ## Setting up the sandboxes
 
@@ -389,8 +391,8 @@ proxy unless its `settings.xml` names it, so Maven gets `401 Unauthorized` there
 `github-registry-files.githubusercontent.com`, where it redirects to the files, and declares a service of its own,
 `github-packages`, whose token the proxy adds to the requests to `maven.pkg.github.com`. At every start of the sandbox
 it writes `~/.m2/settings.xml`, which sends Maven through the proxy. The file names no server, so a repository of
-GitHub Packages may have any id in the pom, such as `github` or `github-backend`. The kit leaves a `settings.xml` it didn't write as it is. It needs a kit with Maven that makes Java trust the
-proxy's CA, such as `backend`'s Java kit.
+GitHub Packages may have any id in the pom, such as `github` or `github-backend`. The kit leaves a `settings.xml` it
+didn't write as it is. It needs a kit with Maven that makes Java trust the proxy's CA, such as `backend`'s Java kit.
 
 1. Give the agent's `gh` login the scope `read:packages`, on the host:
 
@@ -399,8 +401,8 @@ proxy's CA, such as `backend`'s Java kit.
     ```
 
 2. Create the sandbox with the kit, as in [Creating the sandbox](#creating-the-sandbox), and approve the credential
-   that `sbx` asks for. The kit can't be added to a sandbox later: `sbx kit add` refuses a kit that declares a
-   credential, and asks for the sandbox to be created anew. For Claude Code, without ACP:
+   that `sbx` asks for. To add it to an existing sandbox, remove the sandbox with `sbx rm` and create it again (see the
+   note in [Creating the sandbox](#creating-the-sandbox)). For Claude Code, without ACP:
 
     ```shell
     github_packages='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/github-packages'
@@ -497,10 +499,12 @@ program that `use_idea_mcp` starts, it answers over HTTP on the host, which the 
 [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp) allows its port, 64342, and at every start of the sandbox adds it
 as `intellij`, at `http://host.docker.internal:64342/stream`, to the user configuration of the agent the sandbox has:
 with `claude mcp add` for Claude Code, and in `~/.vibe/config.toml` for Vibe. Add it to either sandbox with a further
-`--kit` when you create it, or later, and restart the sandbox:
+`--kit` when you create it. To add it to an existing sandbox, remove the sandbox with `sbx rm` and create it again
+(see the note in [Creating the sandbox](#creating-the-sandbox)).
 
 ```shell
-sbx kit add backend-claude 'git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/intellij-mcp'
+intellij_mcp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/intellij-mcp'
+sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit "$intellij_mcp" claude "$repos"
 ```
 
 The tools act in the IDE on the host, outside the sandbox: they can change the project's files, run its run
@@ -594,13 +598,16 @@ The sandbox keeps the host safe, and the role of the agent's GitHub account limi
 it can't change the rules of `main` (see [Setting up the sandboxes](#setting-up-the-sandboxes)). Then letting the
 sandbox reach the web, so that the agent can read documentation without your approving each site, adds little risk.
 The kit [docker-sbx/web](docker-sbx/web) allows every host on ports 443 and 80, the ports of the web. Add it like
-the other kits, when you create the sandbox or later, and accept the wider network rules that `sbx` shows you:
+the other kits, with a further `--kit` when you create the sandbox, and accept the wider network rules that `sbx`
+shows you. To add it to an existing sandbox, remove the sandbox with `sbx rm` and create it again (see the note in
+[Creating the sandbox](#creating-the-sandbox)).
 
 ```shell
-sbx kit add backend-claude 'git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/web'
+web='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/web'
+sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit "$web" claude "$repos"
 ```
 
-`sbx kit add` recreates the sandbox's container, so the rules apply without a restart. The `deny-all` policy set in the
+The `deny-all` policy set in the
 [initial setup](#initial-setup) doesn't stand in its way: it only refuses the requests that no rule allows.
 
 The rules can't be limited to reading, so they let the agent send requests anywhere too. The tokens and API keys don't
@@ -616,12 +623,12 @@ where such instructions could do harm:
   now and then.
 - The [intellij-mcp](#intellijs-tools-in-the-sandbox) kit lets the agent use the IDE on the host. Brave mode covers
   only shell commands and run configurations, not the tools that change files or run SQL queries. Leave out the tools
-  you don't want the agent to have under Settings > AI > MCP Server > Exposed Tools, or add the kit only while you need
-  it.
+  you don't want the agent to have under Settings > AI > MCP Server > Exposed Tools, or leave the kit out of the
+  sandbox if the agent can do without the IDE.
 - The web kit's rules match the host's `localhost` too, which the sandbox reaches as `host.docker.internal`, on
   ports 443 and 80, so whatever listens there on those ports is open to the agent, such as a local web server. The other
-  ports of `localhost` stay closed, except those another kit allows, such as IntelliJ's MCP server's. Add the kit only
-  while you need it if something on the host listens on port 443 or 80 and acts without asking for credentials, or
+  ports of `localhost` stay closed, except those another kit allows, such as IntelliJ's MCP server's. If something on
+  the host listens on port 443 or 80 and acts without asking for credentials, leave the kit out of the sandbox, or
   deny the port, for `localhost` and for the address `127.0.0.1`, which also catches other names for that address (see
   `sbx policy deny network --help`). A kit can't be taken out of a sandbox again: that takes `sbx rm` and creating the
   sandbox anew.
