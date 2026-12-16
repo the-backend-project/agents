@@ -123,7 +123,8 @@ them should touch the main checkout, where you may have work in progress. A
 [Git worktree](https://git-scm.com/docs/git-worktree) gives each one that: another working directory with a branch
 checked out, which shares the main checkout's repository. You create a worktree for the issue and start the agent in
 it. Started in the main checkout, `/fix` stops and asks you to start it in a worktree. Started in a worktree of another
-repository than the issue's, it offers to move the issue there if you can write to it, or stops (see [The `/fix` skill](#the-fix-skill)).
+repository than the issue's, it offers to move the issue there if you can write to it, or stops (see
+[The `/fix` skill](#the-fix-skill)).
 
 Keep the worktrees in a directory outside the main checkout. One directory can hold the worktrees of several
 repositories, as long as a worktree's name says which repository it belongs to.
