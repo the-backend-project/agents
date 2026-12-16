@@ -19,8 +19,9 @@ git remote -v
 
 The remote whose URL points to `github.com/the-backend-project/<name>` is `<base>`
 below (usually `origin`, or `upstream` in a fork), and `the-backend-project/<name>`
-is `<repo>`. If no remote points to the organization, the checkout is a fork: look
-up the repository it was forked from with
+is `<repo>`, whether the URL is HTTPS or SSH, and without a trailing `.git`. If
+no remote points to the organization, the checkout is a fork: look up the
+repository it was forked from with
 `gh repo view <fork-owner>/<fork-name> --json parent --jq '.parent.owner.login + "/" + .parent.name'`,
 with the fork's owner and name from `git remote -v`, and add it as `upstream`:
 `git remote add upstream https://github.com/<repo>.git`. Then:
@@ -68,7 +69,9 @@ repository has what they name, and skip them where it doesn't. The repository's
    the same time. Ask them to start you again in a worktree, created with Air's
    worktree option or by hand from the main checkout, in a directory outside it
    (see "Worktrees" in
-   https://github.com/the-backend-project/agents#worktrees):
+   https://github.com/the-backend-project/agents#worktrees). If they named the
+   issue with another repository than `<repo>`, tell them to create it from a
+   checkout of that repository instead:
 
    ```sh
    git fetch <base>
@@ -108,8 +111,10 @@ repository has what they name, and skip them where it doesn't. The repository's
      without regard to case; GitHub follows an issue that was transferred), the
      issue and the worktree belong to different repositories, as when JetBrains
      Air made the worktree from the project the session was started from, before
-     it saw the prompt. If the issue is closed, stop and tell the user. Otherwise
-     tell the user which repository the issue belongs to, by its URL and title,
+     it saw the prompt. If the issue is closed, or the user can't write to
+     `<repo>` (see `viewerPermission` above) and so can't move the issue, stop
+     and tell the user which repository the issue belongs to. Otherwise tell
+     the user which repository the issue belongs to, by its URL and title,
      and which one the worktree is of, and ask them a single question, with the
      agent's tool for asking the user questions if it has one, whether to move
      the issue to `<repo>`, as for an issue about a skill or convention that the
@@ -128,9 +133,9 @@ repository has what they name, and skip them where it doesn't. The repository's
        It prints the issue's new URL. The issue gets a new number in `<repo>`,
        its number from now on: N below. Tell the user the new URL, and which of
        the labels and milestone printed above it lost, if any, as
-       `gh issue view N --repo <repo> --json labels,milestone` shows. If the transfer
-       fails, for example because the user can't write to both repositories,
-       stop and tell the user why.
+       `gh issue view N --repo <repo> --json labels,milestone` shows. If the
+       transfer fails, for example because the user can't write to both
+       repositories, stop and tell the user why.
      - **Don't move it**: stop and change nothing. The user starts the agent
        again in a worktree of the issue's repository; with Air, from a project
        that is a checkout of that repository.
@@ -139,7 +144,8 @@ repository has what they name, and skip them where it doesn't. The repository's
      issue in every repository. Ask the user whether the issue, by its URL and
      title, is the one they meant, and change nothing until they answer. If it
      isn't, stop and ask them to name it with its repository, as in `backend#N`.
-     When they named the repository, there is nothing to confirm.
+     When they named the repository, or the worktree is already on a branch for
+     the issue (`issue-N-*`), there is nothing to confirm.
 
    Then look for earlier work on the issue: worktrees, branches, here or only on
    a remote, and pull requests.
