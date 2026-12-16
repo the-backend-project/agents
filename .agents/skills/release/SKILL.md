@@ -145,9 +145,24 @@ its contributing guide or README may describe releases too, such as `backend`'s
    list, which is ordered by date: a patch of an older line, such as `0.5.2` made
    after `0.6.0`, comes first there.
 
-   List what has been merged since the last release, `git log --oneline
-   <last-tag>..<sha>`, and read the pull requests, which the squash commits name
-   as `(#N)`. A change is breaking if a repository that uses the library has to
+   List the pull requests merged since the last release from GitHub, not from the
+   commit titles, which name the pull request only when it was squashed. Find the
+   date of the last release's commit, the pull requests merged into `main` since,
+   and the commits of the release:
+
+   ```sh
+   git log -1 --format=%cI <last-tag>
+   gh pr list --repo <repo> --base main --state merged --search "merged:>=<date>" --limit 1000 --json number,title,mergeCommit
+   git rev-list <last-tag>..<sha>
+   ```
+
+   The release's pull requests are those whose `mergeCommit.oid` is among the
+   commits `git rev-list` prints, whichever way they were merged: the squash
+   commit, the merge commit, or the last of the rebased commits. The others were
+   merged after `<sha>`, or into a release before. With no release yet, leave out
+   `--search` and list the commits with `git rev-list <sha>`.
+
+   Read those pull requests. A change is breaking if a repository that uses the library has to
    change to take the release: a public type, method, module or artifact renamed,
    changed or removed, a default or a behaviour changed that callers rely on, or a
    convention changed that another repository relies on, such as those `backend`'s
@@ -184,7 +199,7 @@ its contributing guide or README may describe releases too, such as `backend`'s
    ```
 
    Name `<last-tag>` here and below, so that the notes cover the changes of
-   `git log <last-tag>..<sha>` in step 3: on its own, GitHub may start them from
+   the pull requests of step 3: on its own, GitHub may start them from
    another release, such as a patch of an older line made later. With no release
    yet, leave out `previous_tag_name` here and `--notes-start-tag` below.
 
