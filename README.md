@@ -158,9 +158,9 @@ To work on several issues at the same time, each agent needs its own copy of the
 them should touch the main checkout, where you may have work in progress. A
 [Git worktree](https://git-scm.com/docs/git-worktree) gives each one that: another working directory with a branch
 checked out, which shares the main checkout's repository. You create a worktree for the issue and start the agent in
-it. Started in the main checkout, `/fix` stops and asks you to start it in a worktree. Started in a worktree of another
-repository than the issue's, it offers to move the issue there if you can write to it, or stops (see
-[The `/fix` skill](#the-fix-skill)).
+it. Started in the main checkout, `/fix` and `/release` stop and ask you to start them in a worktree. Started in a
+worktree of another repository than the issue's, `/fix` offers to move the issue there if you can write to it, or
+stops (see [The `/fix` skill](#the-fix-skill)).
 
 Keep the worktrees in a directory outside the main checkout. One directory can hold the worktrees of several
 repositories, as long as a worktree's name says which repository it belongs to.
@@ -244,7 +244,8 @@ How much an agent can do in a repository depends on what the repository has:
 - An `AGENTS.md` tells the agent the repository's conventions, and how to build and test it.
 - [`/fix`](#the-fix-skill) works in a repository that has the skill and belongs to the organization, whose board it
   uses. It skips the steps for what the repository doesn't have, such as architecture rules, a documentation site or an
-  issue for dependency updates.
+  issue for dependency updates. [`/release`](#the-release-skill) works in a repository of the organization that has the
+  skill and publishes a library with `maven-deploy.yml`, and stops in one that doesn't.
 
 ## Sandboxing
 
@@ -257,7 +258,7 @@ What goes into a sandbox is described by [kits](https://docs.docker.com/ai/sandb
 and configuration, such as the network rules, described in a YAML file. A sandbox is created from the kit of its agent,
 and further kits can be added to it. Both agents run the same way here, with these kits:
 
-- [docker-sbx/base](docker-sbx/base), in every sandbox, allows GitHub, which `git`, `gh` and the `/fix` skill need,
+- [docker-sbx/base](docker-sbx/base), in every sandbox, allows GitHub, which `git`, `gh` and the skills need,
   and, while the sandbox is installed, the package sources of the agents' images, for the install hooks of the other
   kits. It makes auto mode Claude Code's default, see
   [What the agents can do in the sandbox](#what-the-agents-can-do-in-the-sandbox).

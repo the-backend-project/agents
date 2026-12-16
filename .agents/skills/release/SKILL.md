@@ -1,7 +1,7 @@
 ---
 name: release
 description: Release the library of a repository of the-backend-project to GitHub Packages, raise main to the next snapshot, and open issues in the repositories that have to adapt. Use when the user says "/release", "/release 0.6.0", "Release 0.6.0" or "Make a release".
-argument-hint: [version]
+argument-hint: <version>
 ---
 
 Release the library of the repository whose checkout the skill runs in, as in
@@ -88,13 +88,17 @@ the commit whose build was checked and starts the notes at the last release.
    release there, since a release and its tag are public as soon as they exist.
 
    Step 6 runs Maven after the release, when it can't be taken back, so check now
-   that Maven can read the project in the worktree:
+   that Maven can read every pom of `<sha>`, in a worktree of its own, which the
+   worktree you are in may not match, and remove it again:
 
    ```sh
-   mvn -B -q -N validate
+   git worktree add --detach <scratch-dir>/<repository>-<sha> <sha>
+   mvn -B -q validate -f <scratch-dir>/<repository>-<sha>/pom.xml
+   git worktree remove --force <scratch-dir>/<repository>-<sha>
    ```
 
-   If it fails, stop before releasing and tell the user why. A project whose
+   `<scratch-dir>` is a directory for temporary files outside the checkout. If
+   Maven fails, stop before releasing and tell the user why. A project whose
    parent or dependencies come from GitHub Packages, such as a pom whose `<parent>`
    is `backend-parent`, needs a token for it: in a sandbox the kit
    [github-packages](https://github.com/the-backend-project/agents#reading-from-github-packages),
@@ -107,14 +111,16 @@ the commit whose build was checked and starts the notes at the last release.
    `<sha>`. For an issue, find the pull requests that closed it:
 
    ```sh
-   gh issue view <number> --repo <repo> --json closedByPullRequestsReferences --jq '.closedByPullRequestsReferences[].number'
+   gh issue view <number> --repo <repo> --json closedByPullRequestsReferences --jq '.closedByPullRequestsReferences[].url'
    ```
 
-   Then find the commit that merged each pull request, and check that it is an
+   A pull request of another repository isn't part of this release: tell the user,
+   and don't count it as the issue's fix. Then find the commit that merged each
+   pull request, by its number or the URL printed above, and check that it is an
    ancestor of `<sha>`:
 
    ```sh
-   gh pr view <number> --repo <repo> --json state,mergeCommit --jq '.state + " " + .mergeCommit.oid'
+   gh pr view <number-or-url> --repo <repo> --json state,mergeCommit --jq '.state + " " + .mergeCommit.oid'
    git merge-base --is-ancestor <merge-commit> <sha>
    ```
 
@@ -153,7 +159,10 @@ the commit whose build was checked and starts the notes at the last release.
    ```
 
    Wait for a run that is still going, with `gh run watch <id> --repo <repo>
-   --exit-status`. If a run failed, stop and tell the user: a release is made from
+   --exit-status`, given a timeout longer than the run takes, since the agent may
+   stop a command after a few minutes and leave you without its exit status, or by
+   checking `gh run view <id> --repo <repo> --json status,conclusion` until its
+   status is `completed`. If a run failed, stop and tell the user: a release is made from
    a commit whose build passed. Don't release from another commit than `<sha>`
    without asking.
 
@@ -261,6 +270,9 @@ the commit whose build was checked and starts the notes at the last release.
    gh run watch <id> --repo <repo> --exit-status
    ```
 
+   Wait for it as in step 2: a deploy of many modules can take longer than the
+   agent lets a command run.
+
    If it failed, read why with `gh run view <id> --repo <repo> --log-failed` and
    stop: tell the user what failed, with the release's URL. A rerun, `gh run rerun
    <id> --repo <repo> --failed`, helps only with a failure outside the code, such
@@ -276,6 +288,20 @@ the commit whose build was checked and starts the notes at the last release.
 6. **Raise the version on `main` to the next snapshot.** After a release V =
    `X.Y.Z`, the next snapshot S is `X.(Y+1).0-SNAPSHOT`, such as `0.7.0-SNAPSHOT`
    after `0.6.0`. Below, `<s>` is S in lower case, as in a branch name.
+
+   First look for a raise to S that exists already, such as from an earlier run of
+   the skill that stopped, or from someone else:
+
+   ```sh
+   git branch --list raise-version-to-<s>
+   git ls-remote --heads <base> raise-version-to-<s>
+   gh pr list --repo <repo> --state open --search "Raise the version to S in:title"
+   ```
+
+   If an open pull request raises the version to S, skip the rest of this step and
+   name it. If only the branch exists, here or on `<base>`, ask the user whether to
+   continue it (`git switch raise-version-to-<s>`, after `git switch --track
+   <base>/raise-version-to-<s>` if it is only on `<base>`) or to remove it.
 
    Note the name of the branch the worktree is on (`git branch --show-current`).
    If it prints nothing, the worktree is on a detached HEAD: note the commit
