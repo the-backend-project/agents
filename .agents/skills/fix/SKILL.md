@@ -1,11 +1,11 @@
 ---
 name: fix
-description: Start work on a GitHub issue of the repository of the-backend-project that the checkout belongs to. Use when the user says "Fix #N" (or invokes /fix N) — assigns the issue to the user and moves it to In Progress on the project board (if they have write access), names the branch of the worktree it was started in after the issue and bases it on main, or, if the issue was worked on before, asks once whether to continue that work or start over, asks for confirmation of the plan unless the task is trivial, brings the documentation in line with the change, syncs with main, and opens a PR when the fix is complete.
-argument-hint: <issue-number>
+description: Start work on a GitHub issue of the repository of the-backend-project that the checkout belongs to. Use when the user says "Fix #N" or "Fix <repo>#N" (or invokes /fix N or /fix <repo>#N) — stops if the issue belongs to another repository than the checkout, unless the user says the change belongs here, assigns the issue to the user and moves it to In Progress on the project board (if they have write access), names the branch of the worktree it was started in after the issue and bases it on main, or, if the issue was worked on before, asks once whether to continue that work or start over, asks for confirmation of the plan unless the task is trivial, brings the documentation in line with the change, syncs with main, and opens a PR when the fix is complete.
+argument-hint: <issue-number> | <repo>#<issue-number>
 ---
 
-Start work on the issue whose number the user gave, as in `/fix N` or "Fix #N". Below, N
-stands for that number.
+Start work on the issue the user named, as in `/fix N` or "Fix #N". Below, N stands
+for the issue's number.
 
 The skill works on any repository of the organization `the-backend-project`, the
 one whose checkout it runs in; the board is the organization's project 1 ("The
@@ -37,6 +37,37 @@ variable (see step 4).
   board and push branches to the repo. Branches are pushed to `<base>`.
 - With less, the user works from a fork: skip steps 3 and 4 and say so. Branches
   are pushed to the fork (usually `origin`).
+
+The user names the issue as GitHub writes references: `N` or `#N` for an issue
+of `<repo>`, `<name>#N` for one of the repository `the-backend-project/<name>`,
+`<owner>/<name>#N`, or the issue's URL. The issue's repository is `<issue-repo>`
+below. Before you change anything, check the issue:
+
+```sh
+gh issue view N --repo <issue-repo> --json url --jq .url
+```
+
+- If it fails because there is no such issue, stop and tell the user that
+  `<issue-repo>` has no issue N, and ask them to name it with its repository, as
+  in `<name>#N`, if it belongs to another one. The board is shared by all the
+  repositories of the organization, so an issue on it may be of any of them.
+- If `<issue-repo>` is not `<repo>`, the worktree is of another repository than
+  the issue, as when JetBrains Air made it from the project the session was
+  started from, before it saw the prompt. Don't assign the issue, move it on
+  the board or touch the branch. Tell the user which repository the issue
+  belongs to and which one the worktree is of, and ask them a single question,
+  with the agent's tool for asking the user questions if it has one:
+  - **Stop** (the usual answer): change nothing; they start the agent again in
+    a worktree of `<issue-repo>`. With Air, that means starting the session from a project that
+    is a checkout of that repository.
+  - **Fix it here**: the change belongs in `<repo>` although the issue was
+    opened in `<issue-repo>`, as for an issue about a skill or convention that
+    the repositories copy from `agents`. Go on: the issue's commands below use
+    `<issue-repo>`, while the branch and the pull request are in `<repo>`.
+
+Write `<issue-repo>` into the commands that act on the issue (`gh issue` and the
+board item's URL), and `<repo>` into those that act on the code (`gh pr`). Most
+of the time they are the same repository.
 
 Some steps name files, scripts and skills that only some repositories have, such as
 `backend`'s `docs/modules.md` or `/serve-docs`. Follow those steps where the
@@ -93,11 +124,11 @@ repository has what they name, and skip them where it doesn't. The repository's
    git fetch --all --prune
    git worktree list
    git branch --all --list '*issue-N-*'
-   gh issue view N --repo <repo> --json closedByPullRequestsReferences --jq '.closedByPullRequestsReferences[].number'
+   gh issue view N --repo <issue-repo> --json closedByPullRequestsReferences --jq '.closedByPullRequestsReferences[].url'
    ```
 
    For each pull request it prints, look up its state:
-   `gh pr view <number> --repo <repo> --json url,state,isDraft,headRefName,reviewDecision,updatedAt`.
+   `gh pr view <url> --json url,state,isDraft,headRefName,reviewDecision,updatedAt`.
 
    - If nothing turns up, this is a fresh start: go on.
    - If the worktree you are in is already on a branch for the issue, the user
@@ -123,7 +154,7 @@ repository has what they name, and skip them where it doesn't. The repository's
      branches or pull requests.
 
 2. **Read the issue:**
-   `gh issue view N --repo <repo> --json number,title,body,state,comments,assignees`.
+   `gh issue view N --repo <issue-repo> --json number,title,body,state,comments,assignees`.
    If it is closed, stop and tell the user. If anyone other than the user `gh` is
    logged in as (`gh api user --jq .login`) is assigned, such as another person or
    another agent's account, someone may already be working on it: stop and ask the
@@ -139,14 +170,14 @@ repository has what they name, and skip them where it doesn't. The repository's
    session wasn't named and why. Outside Air, skip this.
 
 3. **Assign it** to the user `gh` is logged in as:
-   `gh issue edit N --repo <repo> --add-assignee @me`
+   `gh issue edit N --repo <issue-repo> --add-assignee @me`
 
 4. **Move it to In Progress.** `item-add` is idempotent and returns the existing
    item if the issue is already on the board. It prints the item's id:
 
    ```sh
    gh project item-add 1 --owner the-backend-project \
-     --url https://github.com/<repo>/issues/N --format json --jq .id
+     --url https://github.com/<issue-repo>/issues/N --format json --jq .id
    ```
 
    Then run a separate command that sets the item's Status, with the printed id in
@@ -355,7 +386,8 @@ repository has what they name, and skip them where it doesn't. The repository's
     When working from a fork, push to the fork's remote and add
     `--head <fork-owner>:issue-N-<slug>` to `gh pr create`.
 
-    Include `Closes #N` in the body so that merging closes the issue.
+    Include `Closes #N` in the body so that merging closes the issue, or
+    `Closes <issue-repo>#N` when the issue is of another repository than `<repo>`.
 
     When continuing earlier work that already has an open pull request, pushing
     the branch updates it: don't open another one, but update its title and
