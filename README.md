@@ -24,13 +24,24 @@ and a kit with its toolchain, such as `backend`'s Java kit, described in
 
 A skill is a set of instructions that an agent follows for a kind of task. The skill [`/fix`](.agents/skills/fix) takes
 issue N from the [project board](https://github.com/orgs/the-backend-project/projects/1) to a pull request: run
-`/fix N`, or say "Fix #N", in a worktree of its own (see [Worktrees](#worktrees)). It works with
+`/fix N`, or say "Fix #N", in a worktree of its own (see [Worktrees](#worktrees)). Name an issue of another repository
+as GitHub writes references, `<name>#N`, `the-backend-project/<name>#N` or with its URL. It works with
 [Claude Code](https://claude.com/claude-code) and [Mistral Vibe](https://github.com/mistralai/mistral-vibe), and needs
 the [GitHub CLI](https://cli.github.com) (`gh`), logged in with your account. It works on the issues of any repository
 of the organization that has the skill, the one whose checkout the agent runs in: it takes the repository from the
 remote of the checkout that points to `the-backend-project`, or from the repository a fork was made from, and uses the
 organization's board. Steps that need what only some repositories have, such as `backend`'s architecture rules, its
-docs site or its dependency updates issue, it skips where the repository doesn't have them. The agent then:
+docs site or its dependency updates issue, it skips where the repository doesn't have them.
+
+The board is shared by all the repositories, so an issue on it may belong to another repository than the worktree, as
+when JetBrains Air made the worktree from the project the session was started from. Before it changes anything, and
+after checking that it runs in a worktree, the agent checks that the issue you named belongs to the worktree's
+repository. If it doesn't, it tells you so and offers to move the issue to the worktree's repository, as for an issue
+about the `/fix` skill opened in another repository. It warns that GitHub drops the labels and milestone the worktree's
+repository doesn't have, and that work may have started in the issue's repository if it is assigned to someone else or
+has linked pull requests. If you decline, it stops, and you start it in a worktree of the issue's repository. For a bare
+number, which names an issue in every repository, it shows you the worktree's repository's issue with that number and
+asks whether that is the one you meant: name the repository, as in `backend#N`, to skip the question. The agent then:
 
 1. Assigns the issue to you (the user `gh` is logged in as) and moves it to In Progress on the board. If someone else,
    such as another agent's account, is already assigned, it asks you first. Without write access to the repository it
@@ -139,7 +150,9 @@ To work on several issues at the same time, each agent needs its own copy of the
 them should touch the main checkout, where you may have work in progress. A
 [Git worktree](https://git-scm.com/docs/git-worktree) gives each one that: another working directory with a branch
 checked out, which shares the main checkout's repository. You create a worktree for the issue and start the agent in
-it. Started in the main checkout, `/fix` stops and asks you to start it in a worktree.
+it. Started in the main checkout, `/fix` stops and asks you to start it in a worktree. Started in a worktree of another
+repository than the issue's, it offers to move the issue there if you can write to it, or stops (see
+[The `/fix` skill](#the-fix-skill)).
 
 Keep the worktrees in a directory outside the main checkout. One directory can hold the worktrees of several
 repositories, as long as a worktree's name says which repository it belongs to.
@@ -150,7 +163,8 @@ choose "New Local Worktree":
 ![The menu above Air's prompt, with "New Local Worktree" chosen](screenshots/air-new-local-worktree.png)
 
 Air creates the worktree in its own worktree directory, `~/.air/worktrees` by default, and starts the session in it.
-The agent names its branch after the issue.
+The agent names its branch after the issue. Air makes the worktree from the project the session belongs to, before it
+sees the prompt, so start the session from a checkout of the issue's repository.
 
 **Terminal:** create the worktree from the main checkout, in a directory for worktrees next to it, and start the agent
 in it:
