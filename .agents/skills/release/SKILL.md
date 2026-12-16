@@ -82,9 +82,19 @@ its contributing guide or README may describe releases too, such as `backend`'s
    release there, since a release and its tag are public as soon as they exist.
 
    If the user
-   named pull requests or issues that the release must have, check that they are
-   merged into it: `gh pr view <number> --repo <repo> --json state,mergeCommit`, or
-   the pull request that closed the issue. List the pull requests still open
+   named pull requests or issues that the release must have, check that each is in
+   `<sha>`, not only merged: one merged after the fetch is merged, but not in
+   `<sha>`. Find the commit that merged it, for an issue that of the pull request
+   that closed it, and check that it is an ancestor of `<sha>`:
+
+   ```sh
+   gh pr view <number> --repo <repo> --json state,mergeCommit --jq '.state + " " + .mergeCommit.oid'
+   git merge-base --is-ancestor <merge-commit> <sha>
+   ```
+
+   The second exits with 0 if it is. If it doesn't, because the pull request isn't
+   merged, or was merged after the fetch, fetch again and start this step over
+   with the new `<sha>` once it is merged. List the pull requests still open
    against `main`, `gh pr list --repo <repo> --base main --state open`, and tell
    the user about any that look meant for this release. Don't release without one
    the user asked for.
