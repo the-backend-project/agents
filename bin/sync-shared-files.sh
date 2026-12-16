@@ -18,7 +18,7 @@
 # With --check, it also fails where CLAUDE.md or .claude/skills is missing.
 set -euo pipefail
 
-SKILLS=(fix)
+SKILLS=(fix release)
 BEGIN='<!-- BEGIN shared conventions: copied from the-backend-project/agents, change them there -->'
 END='<!-- END shared conventions -->'
 
@@ -102,7 +102,7 @@ target_workflow="$target_dir/.github/workflows/check-shared-files.yml"
 if [ ! -e "$target_workflow" ] && ! $check; then
   mkdir -p "$(dirname "$target_workflow")"
   cat > "$target_workflow" <<'EOF'
-# Checks that the copies of the files shared by the repositories of the organization, the /fix skill and the shared
+# Checks that the copies of the files shared by the repositories of the organization, the skills and the shared
 # conventions in AGENTS.md, are the same as in the-backend-project/agents, where they are changed.
 name: Check the shared files
 

@@ -7,8 +7,8 @@ each on its own issue.
 
 This repository holds what the agents need in every repository of the organization:
 
-- The [`/fix` skill](#the-fix-skill) and the conventions that every repository's agents follow, which each repository
-  copies (see [Shared conventions and skills](#shared-conventions-and-skills)).
+- The skills [`/fix`](#the-fix-skill) and [`/release`](#the-release-skill), and the conventions that every repository's
+  agents follow, which each repository copies (see [Shared conventions and skills](#shared-conventions-and-skills)).
 - The [kits](#sandboxing) for running the agents in a Docker Sandbox, in [docker-sbx](docker-sbx):
   [base](docker-sbx/base), which every sandbox has, [github-packages](docker-sbx/github-packages), for the
   repositories that build on the backend's libraries, and [vibe-acp](docker-sbx/vibe-acp),
@@ -68,6 +68,42 @@ The skill runs commands that change things, such as `git push` and `gh pr create
 agents, `.claude/settings.json` and `.vibe/config.toml`, allow these without asking, as this repository's do. Vibe asks
 for any command that uses shell variables or command substitution (`$(...)`), which is why the skill passes values
 between commands literally.
+
+## The `/release` skill
+
+The skill [`/release`](.agents/skills/release) releases the library of a repository that publishes to GitHub Packages,
+such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/release` to have it propose a version,
+in a worktree of the repository (see [Worktrees](#worktrees)). It needs write access to the repository. The agent then:
+
+1. Checks that it runs in a worktree with no uncommitted changes, and that the repository has a `pom.xml` and the
+   workflow `maven-deploy.yml`, which this repository hasn't, and that Maven can read the project, which needs
+   [GitHub Packages](#reading-from-github-packages) where the parent pom comes from there. It stops where one of these
+   fails. Then it checks that what is to be released is merged, that the required checks of the pull request that made
+   the last commit of `main` passed, and that no run on that commit failed.
+2. Works out the version the pull requests since the last release call for: while below 1.0.0, the next minor version
+   if one of them breaks something another repository relies on, and the next patch version otherwise. It proposes
+   that version if you gave none, and warns you if you gave a lower one. It names the breaking changes it found, and
+   asks you.
+3. Shows you the tag, the commit and the release notes that GitHub generates from the pull requests, and waits for you
+   to confirm. Then it creates the release on that commit, which starts the repository's workflow `maven-deploy.yml`
+   that publishes the library. A published version can't be replaced, which is why it waits for you here.
+4. Waits for the workflow, and stops and tells you why if it fails.
+5. Raises the version on `main` to the next snapshot, such as `0.7.0-SNAPSHOT` after `0.6.0`, in a pull request from
+   a new branch on `main`.
+6. Finds the repositories of the organization that depend on what changed, as a Maven dependency, by the conventions
+   they rely on, such as those of `backend`'s
+   [Deploying the applications](https://the-backend-project.github.io/backend/deployment/), or in their documentation.
+   In each it opens an issue, or comments on an open one that covers it, saying what changed and how to adapt, and adds
+   new issues to the board as Todo.
+
+In a [sandbox](#what-the-agents-can-do-in-the-sandbox), where neither agent asks before it runs a command, the skill's
+own stop before creating the release is all that guards it, so read what it shows you there before you confirm.
+Outside a sandbox, the agent also asks for your approval of `gh release create`, which this repository's
+`.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking. It asks for many
+other commands of the skill too, such as `gh api`, which can change things as well as read them, `git merge-base`,
+`git rev-list`, `mvn versions:set`, `gh issue create` and `gh issue comment`, so read what each prompt is for rather
+than approving them all. The settings allow `gh release view`, `gh release list` and `gh run watch`. They aren't shared
+files: give each repository that releases the same entries in its own settings, or the agent asks for those too.
 
 ## Shared conventions and skills
 
@@ -195,9 +231,9 @@ To work on several issues at the same time, each agent needs its own copy of the
 them should touch the main checkout, where you may have work in progress. A
 [Git worktree](https://git-scm.com/docs/git-worktree) gives each one that: another working directory with a branch
 checked out, which shares the main checkout's repository. You create a worktree for the issue and start the agent in
-it. Started in the main checkout, `/fix` stops and asks you to start it in a worktree. Started in a worktree of another
-repository than the issue's, it offers to move the issue there if you can write to it, or stops (see
-[The `/fix` skill](#the-fix-skill)).
+it. Started in the main checkout, `/fix` and `/release` stop and ask you to start them in a worktree. Started in a
+worktree of another repository than the issue's, `/fix` offers to move the issue there if you can write to it, or
+stops (see [The `/fix` skill](#the-fix-skill)).
 
 Keep the worktrees in a directory outside the main checkout. One directory can hold the worktrees of several
 repositories, as long as a worktree's name says which repository it belongs to.
@@ -281,7 +317,8 @@ How much an agent can do in a repository depends on what the repository has:
 - An `AGENTS.md` tells the agent the repository's conventions, and how to build and test it.
 - [`/fix`](#the-fix-skill) works in a repository that has the skill and belongs to the organization, whose board it
   uses. It skips the steps for what the repository doesn't have, such as architecture rules, a documentation site or an
-  issue for dependency updates.
+  issue for dependency updates. [`/release`](#the-release-skill) works in a repository of the organization that has the
+  skill and publishes a library with `maven-deploy.yml`, and stops in one that doesn't.
 
 ## Sandboxing
 
@@ -294,7 +331,7 @@ What goes into a sandbox is described by [kits](https://docs.docker.com/ai/sandb
 and configuration, such as the network rules, described in a YAML file. A sandbox is created from the kit of its agent,
 and further kits can be added to it. Both agents run the same way here, with these kits:
 
-- [docker-sbx/base](docker-sbx/base), in every sandbox, allows GitHub, which `git`, `gh` and the `/fix` skill need,
+- [docker-sbx/base](docker-sbx/base), in every sandbox, allows GitHub, which `git`, `gh` and the skills need,
   and, while the sandbox is installed, the package sources of the agents' images, for the install hooks of the other
   kits. It makes auto mode Claude Code's default, see
   [What the agents can do in the sandbox](#what-the-agents-can-do-in-the-sandbox).
