@@ -89,29 +89,34 @@ its contributing guide or README may describe releases too, such as `backend`'s
    the user about any that look meant for this release. Don't release without one
    the user asked for.
 
-   Then check that the build of `<sha>` passed:
+   Then check that the build of `<sha>` passed. The rulesets of `main` take only
+   pull requests, which must pass the repository's required checks with their
+   branch up to date with `main`, so the required checks of the pull request that
+   made `<sha>` are the build of its code. Find that pull request, and its
+   required checks:
+
+   ```sh
+   gh pr list --repo <repo> --state merged --search <sha> --json number,title
+   gh pr checks <number> --repo <repo> --required
+   ```
+
+   Every required check must have passed, or been skipped. Don't take the runs of
+   `<sha>` on `main` for the build instead: which of them build the code differs
+   between repositories, and some, such as a deploy of the documentation, don't.
+   Stop and ask the user if there is no such pull request, as when someone pushed
+   to `main` past the rules, or if the pull request has no required checks.
+
+   A run on `main` can still show that something is wrong with `<sha>`, so list
+   them too:
 
    ```sh
    gh run list --repo <repo> --commit <sha> --json databaseId,workflowName,event,status,conclusion
    ```
 
-   Every run of an event `push` must have the conclusion `success`, or `skipped` or
-   `neutral`, as a workflow whose paths or conditions leave the commit out has.
    Wait for a run that is still going, with `gh run watch <id> --repo <repo>
    --exit-status`. If a run failed, stop and tell the user: a release is made from
-   a commit whose build passed.
-
-   If there are no runs of an event `push`, as in a repository whose build runs
-   only on pull requests, check the pull request that `<sha>` merged instead:
-
-   ```sh
-   gh pr list --repo <repo> --state merged --search <sha> --json number,title
-   gh pr checks <number> --repo <repo>
-   ```
-
-   Its checks must have passed, or been skipped. If there is no such pull request
-   either, stop and ask the user whether to release a commit nothing has built.
-   Don't release from another commit than `<sha>` without asking.
+   a commit whose build passed. Don't release from another commit than `<sha>`
+   without asking.
 
 3. **Choose the version.** Find the last release, and the version on `main`, the
    project's own `<version>` in the root `pom.xml` (not that of its `<parent>`):

@@ -65,8 +65,8 @@ such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/
 in a worktree of the repository (see [Worktrees](#worktrees)). It needs write access to the repository. The agent then:
 
 1. Checks that the repository has a `pom.xml` and the workflow `maven-deploy.yml`, and stops where it doesn't, as in
-   this repository. Then checks that what is to be released is merged, and that the build of the last commit of `main`
-   passed, or, where the build runs only on pull requests, the checks of the pull request that made the commit.
+   this repository. Then checks that what is to be released is merged, that the required checks of the pull request
+   that made the last commit of `main` passed, and that no run on that commit failed.
 2. Proposes a version if you gave none, from the pull requests since the last release: while below 1.0.0, the next
    minor version if one of them breaks something another repository relies on, and the next patch version otherwise.
    It names the breaking changes it found, and asks you.
