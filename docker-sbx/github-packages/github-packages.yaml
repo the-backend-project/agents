@@ -13,11 +13,14 @@ capabilities:
       runtime:
         allow:
           - maven.pkg.github.com:443
+          # GitHub Packages answers with a redirect to the file, at a signed URL on this host, which needs no token.
+          - github-registry-files.githubusercontent.com:443
 
   # The built-in service github adds the token only to GitHub's own hosts, and can't be given another one, so the kit
   # declares a service of its own for GitHub Packages, which the README sets with the agent's token. The token stays
-  # on the host: GITHUB_PACKAGES_TOKEN holds only a sentinel, which the proxy replaces in the header of requests to
-  # maven.pkg.github.com. Without the secret, the sandbox works as before, and Maven gets 401 from GitHub Packages.
+  # on the host: the proxy adds it to the requests to maven.pkg.github.com, also to those without an Authorization
+  # header, and GITHUB_PACKAGES_TOKEN holds only a sentinel, which shows that the credential is wired. Without the
+  # secret, the sandbox works as before, and Maven gets 401 from GitHub Packages.
   - type: com.docker.sandbox/credential@1
     optional: true
     description: GitHub Packages for Maven, with a GitHub token that has the scope read:packages
@@ -36,10 +39,9 @@ capabilities:
     config:
       startup:
         # Maven's HTTP transport ignores the JVM's proxy properties in JAVA_TOOL_OPTIONS and goes around the proxy,
-        # which then can't add the token, unless settings.xml names the proxy. Maven also sends credentials only after
-        # a challenge, so the header of the repository github, the id the poms give GitHub Packages, is sent with every
-        # request, with the sentinel, which the proxy replaces. The proxy is taken from HTTPS_PROXY, as set in the
-        # sandbox. A settings.xml that the kit didn't write is left as it is.
+        # which then can't add the token, unless settings.xml names the proxy. As the proxy adds the token, the file
+        # names no server, so it works for a repository of GitHub Packages with any id. The proxy is taken from
+        # HTTPS_PROXY, as set in the sandbox. A settings.xml that the kit didn't write is left as it is.
         - command: |
             set -e
             settings="$HOME/.m2/settings.xml"
@@ -67,18 +69,5 @@ capabilities:
                   <nonProxyHosts>localhost|127.*|[::1]|$host</nonProxyHosts>
                 </proxy>
               </proxies>
-              <servers>
-                <server>
-                  <id>github</id>
-                  <configuration>
-                    <httpHeaders>
-                      <property>
-                        <name>Authorization</name>
-                        <value>Bearer \${env.GITHUB_PACKAGES_TOKEN}</value>
-                      </property>
-                    </httpHeaders>
-                  </configuration>
-                </server>
-              </servers>
             </settings>
             EOF
