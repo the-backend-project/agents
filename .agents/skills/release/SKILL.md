@@ -38,7 +38,10 @@ them in shell variables or passing them with command substitution (`$(...)`).
 Agents ask before running commands that use them, even ones the project's settings
 allow. The repository's `AGENTS.md`, where there is one, says how to build it, and
 its contributing guide or README may describe releases too, such as `backend`'s
-`CONTRIBUTING.md` ("Making a release"): follow what they add.
+`CONTRIBUTING.md` ("Making a release"). Follow what they add, but where they differ
+from the steps below, the steps win: a guide's own command for the release, such
+as `gh release create ... --target main`, doesn't replace step 4's, which releases
+the commit whose build was checked and starts the notes at the last release.
 
 1. **Check that you were started in a worktree.** The pull request of step 6 needs a
    branch, and the main checkout may hold the user's work in progress. Compare the
@@ -84,8 +87,14 @@ its contributing guide or README may describe releases too, such as `backend`'s
    If the user
    named pull requests or issues that the release must have, check that each is in
    `<sha>`, not only merged: one merged after the fetch is merged, but not in
-   `<sha>`. Find the commit that merged it, for an issue that of the pull request
-   that closed it, and check that it is an ancestor of `<sha>`:
+   `<sha>`. For an issue, find the pull requests that closed it:
+
+   ```sh
+   gh issue view <number> --repo <repo> --json closedByPullRequestsReferences --jq '.closedByPullRequestsReferences[].number'
+   ```
+
+   Then find the commit that merged each pull request, and check that it is an
+   ancestor of `<sha>`:
 
    ```sh
    gh pr view <number> --repo <repo> --json state,mergeCommit --jq '.state + " " + .mergeCommit.oid'
@@ -147,11 +156,14 @@ its contributing guide or README may describe releases too, such as `backend`'s
 
    List the pull requests merged since the last release from GitHub, not from the
    commit titles, which name the pull request only when it was squashed. Find the
-   date of the last release's commit, the pull requests merged into `main` since,
-   and the commits of the release:
+   date of the commit where the last release and `<sha>` meet, which is the last
+   release's own commit unless it was made on another branch, as a patch of an
+   older line may be; the pull requests merged into `main` since; and the commits
+   of the release:
 
    ```sh
-   git log -1 --format=%cI <last-tag>
+   git merge-base <last-tag> <sha>
+   git log -1 --format=%cI <merge-base>
    gh pr list --repo <repo> --base main --state merged --search "merged:>=<date>" --limit 1000 --json number,title,mergeCommit
    git rev-list <last-tag>..<sha>
    ```
@@ -162,11 +174,12 @@ its contributing guide or README may describe releases too, such as `backend`'s
    merged after `<sha>`, or into a release before. With no release yet, leave out
    `--search` and list the commits with `git rev-list <sha>`.
 
-   Read those pull requests. A change is breaking if a repository that uses the library has to
-   change to take the release: a public type, method, module or artifact renamed,
-   changed or removed, a default or a behaviour changed that callers rely on, or a
-   convention changed that another repository relies on, such as those `backend`'s
-   `docs/deployment.md` describes.
+   Read those pull requests. A change is breaking if a repository that uses the
+   library has to change to take the release: a public type, method, module or
+   artifact renamed, changed or removed, a default or a behaviour changed that
+   callers rely on, or a convention changed that another repository relies on,
+   where the repository documents such conventions, as `backend`'s
+   `docs/deployment.md` does.
 
    If the user gave a version, check that it is higher than the last release and
    isn't taken, by a tag or by a release, a draft included, and use it:
@@ -177,8 +190,9 @@ its contributing guide or README may describe releases too, such as `backend`'s
    ```
 
    The first should print nothing, and the second fail with "release not found".
-   Check a proposed version the same way before step 4. Otherwise ask the user, with the agent's tool for
-   asking the user questions if it has one, and propose:
+
+   Otherwise ask the user, with the agent's tool for asking the user questions if
+   it has one, and propose:
 
    - While below 1.0.0: the next minor version (`0.5.0` → `0.6.0`) if there is a
      breaking change since the last release, and the next patch version (`0.5.0` →
@@ -188,7 +202,7 @@ its contributing guide or README may describe releases too, such as `backend`'s
    - With no release yet: the version on `main` without `-SNAPSHOT`.
 
    Name the breaking changes you found, or say that there are none, so the user can
-   judge.
+   judge. Check the version the user chooses as above, before step 4.
 
 4. **Confirm, then create the release.** Preview the notes GitHub generates from
    the pull requests since the last release of step 3, written `<last-tag>`. This
@@ -228,18 +242,23 @@ its contributing guide or README may describe releases too, such as `backend`'s
    ```
 
    If it failed, read why with `gh run view <id> --repo <repo> --log-failed` and
-   stop: tell the user what failed, with the release's URL. Rerun it with `gh run
-   rerun <id> --repo <repo> --failed` only for a failure outside the code, such as
-   a network error, and only if the user agrees. A failure in the code needs a fix
-   on `main` and a release of the next version, since whatever the run published
-   of V stays. Don't delete the release or its tag without asking.
+   stop: tell the user what failed, with the release's URL. A rerun, `gh run rerun
+   <id> --repo <repo> --failed`, helps only with a failure outside the code, such
+   as a network error, and only if nothing of V was published yet: GitHub Packages
+   refuses to replace what was, so a rerun of a deploy that failed part way, after
+   some modules were uploaded, fails again on the first of them. Look in the log of
+   the run (`gh run view <id> --repo <repo> --log`) for the lines in which Maven
+   uploaded an artifact of V, and propose a rerun, which the user has to agree to,
+   only if there are none. Otherwise, and for a failure in the code, V stays as it
+   is, and a fix goes on `main` for a release of the next version. Don't delete the
+   release or its tag without asking.
 
 6. **Raise the version on `main` to the next snapshot.** After a release V =
    `X.Y.Z`, the next snapshot S is `X.(Y+1).0-SNAPSHOT`, such as `0.7.0-SNAPSHOT`
-   after `0.6.0`. If the version on `main` (step 3) is already higher than V, as
-   after a patch release, skip this step and say so.
+   after `0.6.0`. Below, `<s>` is S in lower case, as in a branch name.
 
-   Start a new branch from `main`, named after the change, such as
+   Note the name of the branch the worktree is on (`git branch --show-current`),
+   then start a new branch from `main`, named after the change, such as
    `raise-version-to-0.7.0-snapshot`, so that nothing else on the worktree's
    branch goes into the pull request:
 
@@ -248,10 +267,21 @@ its contributing guide or README may describe releases too, such as `backend`'s
    git switch -c raise-version-to-<s> <base>/main
    ```
 
-   If the branch the worktree was on has no commits of its own
-   (`git log <base>/main..<previous-branch>` prints nothing), as one an editor
-   created for the session, delete it with `git branch -D <previous-branch>`.
-   Otherwise leave it.
+   `main` may have moved since step 3, for example when someone raised the version
+   already, so read the project's own `<version>` in the root `pom.xml` again. If
+   it is already higher than V, as after a patch release, or already S, go back to
+   the earlier branch with `git switch <previous-branch>`, delete the new one with
+   `git branch -D raise-version-to-<s>`, skip the rest of this step and say so.
+
+   Delete the branch the worktree was on only if it was made for this session: the
+   branch `release-V` of step 1, or one an editor such as Air made when it created
+   the worktree, and only if it has no commits of its own
+   (`git log <base>/main..<previous-branch>` prints nothing). Never delete `main`,
+   or any other branch, which may be the user's:
+
+   ```sh
+   git branch -D <previous-branch>
+   ```
 
    Set the version of every pom, which also changes the versions of the modules in
    their dependencies on each other:
@@ -264,8 +294,9 @@ its contributing guide or README may describe releases too, such as `backend`'s
    again with `-Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=false`,
    as `maven-deploy.yml` does. Don't record the plugin's checksums: the build
    doesn't use it. `git status` should show only `pom.xml` files changed. Look for
-   the old snapshot version anywhere else, such as in the documentation, with
-   `git grep -n -F <old-version>-SNAPSHOT`, and change it where it should follow.
+   the version that `main` had, as the pom named it, such as `0.6.0-SNAPSHOT`,
+   anywhere else, such as in the documentation, with `git grep -n -F
+   0.6.0-SNAPSHOT`, and change it where it should follow.
 
    Commit as "Raise the version to S", sync with `main` (`git fetch <base>`,
    `git rebase <base>/main`), push and open a pull request, with the description in
@@ -298,8 +329,8 @@ its contributing guide or README may describe releases too, such as `backend`'s
      `gh api "repos/the-backend-project/<name>/git/trees/HEAD?recursive=1" --jq '.tree[].path | select(endswith("pom.xml"))'`
      lists. Don't rely on `gh search code`, which misses most of the
      organization's repositories.
-   - By the conventions they rely on, such as those `backend`'s
-     `docs/deployment.md` describes, which deploy-azure relies on.
+   - By the conventions they rely on, where the repository documents them, such
+     as those `backend`'s `docs/deployment.md` describes for deploy-azure.
    - In their documentation, such as a README that names the repository or links
      to its docs.
 
@@ -319,8 +350,8 @@ its contributing guide or README may describe releases too, such as `backend`'s
    uses, linking the pull requests, and how to adapt: the code, configuration or
    documentation to change, as concretely as the pull requests allow. A release
    without breaking changes for the repository still needs an issue to raise its
-   version where the repository pins the version and tests against it, as
-   deploy-azure does. Pass the text with `--body-file` and a quoted heredoc, never
+   version where the repository pins the version and tests against it, such as in
+   a property like `backend.version`. Pass the text with `--body-file` and a quoted heredoc, never
    with `--body` (see `AGENTS.md`).
 
    Add each new issue to the [board](https://github.com/orgs/the-backend-project/projects/1)

@@ -3,9 +3,9 @@
 This file holds the conventions every contributor's coding agent follows in this repository, which holds what the
 agents need in every repository of the-backend-project: the Docker Sandbox kits in `docker-sbx`, the skills `/fix` and
 `/release`, and the conventions below. Mistral Vibe reads it directly, and Claude Code reads it through
-[CLAUDE.md](CLAUDE.md). How the agents are set up is described in the [README](README.md). Keep personal setup out of this file, such as the GitHub
-account an agent uses, how tools get on the PATH, or Podman instead of Docker. It belongs in the agent's user-level
-instructions or memory.
+[CLAUDE.md](CLAUDE.md). How the agents are set up is described in the [README](README.md). Keep personal setup out of
+this file, such as the GitHub account an agent uses, how tools get on the PATH, or Podman instead of Docker. It belongs
+in the agent's user-level instructions or memory.
 
 ## This repository
 
