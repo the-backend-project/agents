@@ -12,8 +12,9 @@ instructions or memory.
 - The part of this file between the markers below, and the skills in [.agents/skills](.agents/skills), are copied into
   every repository of the organization by [bin/sync-shared-files.sh](bin/sync-shared-files.sh), and a workflow in each
   repository checks that its copies are the same (see
-  [Shared conventions and skills](README.md#shared-conventions-and-skills)). After changing them here, tell the user
-  that the other repositories need a pull request each with the new copies.
+  [Shared conventions and skills](README.md#shared-conventions-and-skills)). Once a change to them is on `main`, the
+  workflow Sync the shared files opens a pull request with the new copies in each of the other repositories. Tell the
+  user that these need to be approved.
 - Keep what only one repository needs out of the shared part and the skills, or let a skill skip it where the
   repository doesn't have it, as `/fix` does.
 - Keep the [README](README.md) in line with a change to a kit, a skill or the conventions, in the same pull request.

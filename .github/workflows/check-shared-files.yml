@@ -30,5 +30,15 @@ jobs:
           repository: the-backend-project/agents
           ref: ${{ github.repository == 'the-backend-project/agents' && github.sha || 'main' }}
           path: agents
+      # Where the copies differ because the shared files changed in agents, the workflow Sync the shared files there has
+      # opened a pull request that brings the new ones, which the annotation points to.
       - name: Compare the copies with the-backend-project/agents
-        run: agents/bin/sync-shared-files.sh --check repository
+        env:
+          SYNC_PULL_REQUESTS: ${{ github.server_url }}/${{ github.repository }}/pulls?q=is%3Apr+is%3Aopen+head%3Async-shared-files
+        run: |
+          if ! agents/bin/sync-shared-files.sh --check repository; then
+            if [ "$GITHUB_REPOSITORY" != the-backend-project/agents ]; then
+              echo "::error::The shared files differ from those on main of the-backend-project/agents. If they changed there, approve the pull request that brings them, from the branch sync-shared-files ($SYNC_PULL_REQUESTS), then update this branch."
+            fi
+            exit 1
+          fi
