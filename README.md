@@ -385,8 +385,9 @@ The repositories that build on the backend's libraries, such as `transport-kafka
 (`maven.pkg.github.com`), which needs a token with the scope `read:packages`, even for a public package. The service
 `github` of the sandbox's proxy adds the token only to GitHub's own hosts, not to that one, and Maven goes around the
 proxy unless its `settings.xml` names it, so Maven gets `401 Unauthorized` there without the kit
-[docker-sbx/github-packages](docker-sbx/github-packages). The kit allows the host and declares a service of its own,
-`github-packages`, whose token the proxy adds to the requests to it. At every start of the sandbox it writes
+[docker-sbx/github-packages](docker-sbx/github-packages). The kit allows the host, and
+`github-registry-files.githubusercontent.com`, where it redirects to the files, and declares a service of its own,
+`github-packages`, whose token the proxy adds to the requests to `maven.pkg.github.com`. At every start of the sandbox it writes
 `~/.m2/settings.xml`, which sends Maven through the proxy, with a header for the repository `github` that the proxy
 fills in. The kit leaves a `settings.xml` it didn't write as it is. It needs a kit with Maven that makes Java trust the
 proxy's CA, such as `backend`'s Java kit.
@@ -397,16 +398,29 @@ proxy's CA, such as `backend`'s Java kit.
     GH_CONFIG_DIR=$HOME/.config/gh-claude gh auth refresh -h github.com -s read:packages
     ```
 
-2. Give the sandbox the token, under the kit's service, as for `github`, so that a refreshed token is picked up:
+2. Create the sandbox with the kit, as in [Creating the sandbox](#creating-the-sandbox), and approve the credential
+   that `sbx` asks for. The kit can't be added to a sandbox later: `sbx kit add` refuses a kit that declares a
+   credential, and asks for the sandbox to be created anew. For Claude Code, without ACP:
+
+    ```shell
+    github_packages='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/github-packages'
+    sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit "$github_packages" claude "$repos"
+    ```
+
+   `sbx` keeps the approval in `~/.config/sbx/credentials.yaml` on the host. Where it can't ask, as with `--detach`,
+   the sandbox starts without the credential, and the proxy removes the `Authorization` header from the requests to
+   `maven.pkg.github.com`. Then add the approval to that file by hand, under `bindings`, and start the sandbox again:
+
+    ```yaml
+    github-packages:
+      apiKey:
+        domains: [maven.pkg.github.com]
+    ```
+
+3. Give the sandbox the token, under the kit's service, as for `github`, so that a refreshed token is picked up:
 
     ```shell
     sbx secret set github-packages --sandbox backend-claude --command 'GH_CONFIG_DIR=$HOME/.config/gh-claude gh auth token'
-    ```
-
-3. Add the kit, when you create the sandbox with `--kit`, or later, and approve the credential it asks for:
-
-    ```shell
-    sbx kit add backend-claude 'git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/github-packages'
     ```
 
 `gh api -i user` in the sandbox shows the scopes of the token in `X-Oauth-Scopes`, but that is the token of the

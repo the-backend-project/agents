@@ -13,6 +13,8 @@ capabilities:
       runtime:
         allow:
           - maven.pkg.github.com:443
+          # GitHub Packages answers with a redirect to the file, at a signed URL on this host, which needs no token.
+          - github-registry-files.githubusercontent.com:443
 
   # The built-in service github adds the token only to GitHub's own hosts, and can't be given another one, so the kit
   # declares a service of its own for GitHub Packages, which the README sets with the agent's token. The token stays
