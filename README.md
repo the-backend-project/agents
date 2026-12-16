@@ -133,18 +133,59 @@ the conventions with the code they apply to, so that a pull request changes both
 
 The job's own token, `GITHUB_TOKEN`, can't push to other repositories, and the checks of a pull request it opens don't
 start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, which isn't tied
-to a person and expires after an hour. An owner of the organization sets it up once:
+to a person and expires after an hour. An owner of the organization sets it up once, on their own computer, since two
+of the steps are in the browser. GitHub has no command that creates an App, so the first step goes through its
+[manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest): a page
+that posts the App's settings to GitHub, where you confirm them.
 
-1. Creates a GitHub App owned by the organization (Settings > Developer settings > GitHub Apps > New GitHub App), with
-   the webhook turned off and the repository permissions Contents and Pull requests set to Read and write. It needs no
-   other permission: the workflow syncs only repositories that have `check-shared-files.yml` already, and so doesn't
-   change their workflows.
-2. Installs it on the organization, for all repositories, or only those that use the shared files and any new one
-   that will.
-3. Generates a private key, and stores it, and the App's client id, in this repository (Settings > Secrets and
-   variables > Actions): the key as the secret `SYNC_APP_PRIVATE_KEY` and the client id as the variable
-   `SYNC_APP_CLIENT_ID`.
-4. Runs the workflow by hand once, from the Actions tab, to check that it works.
+1. Create the App. The manifest gives it no webhook, keeps it private to the organization, and gives it the repository
+   permissions Contents and Pull requests, both Read and write. It needs no other permission: the workflow syncs only
+   repositories that have `check-shared-files.yml` already, and so doesn't change their workflows.
+
+    ```shell
+    cat > /tmp/sync-app.html <<'EOF'
+    <form id="f" method="post" action="https://github.com/organizations/the-backend-project/settings/apps/new?state=sync">
+    <input type="hidden" name="manifest" value='{
+      "name": "the-backend-project-sync",
+      "url": "https://github.com/the-backend-project/agents#the-github-app-of-the-sync",
+      "hook_attributes": {"url": "https://github.com/the-backend-project/agents", "active": false},
+      "redirect_url": "https://github.com/the-backend-project/agents",
+      "public": false,
+      "default_permissions": {"contents": "write", "pull_requests": "write"},
+      "default_events": []
+    }'>
+    </form>
+    <script>document.getElementById("f").submit()</script>
+    EOF
+    open /tmp/sync-app.html
+    ```
+
+   Click Create GitHub App. GitHub then sends the browser to
+   `https://github.com/the-backend-project/agents?code=<code>&state=sync`: copy the code, which expires after an hour.
+   If the name is taken, choose another in the manifest.
+
+2. Store the App's client id in the variable `SYNC_APP_CLIENT_ID` and its private key in the secret
+   `SYNC_APP_PRIVATE_KEY` of this repository, then install the App, with the code in place of `<code>`:
+
+    ```shell
+    umask 077
+    gh api -X POST app-manifests/<code>/conversions > ~/sync-app.json
+    gh variable set SYNC_APP_CLIENT_ID --repo the-backend-project/agents --body "$(jq -r .client_id ~/sync-app.json)"
+    jq -r .pem ~/sync-app.json | gh secret set SYNC_APP_PRIVATE_KEY --repo the-backend-project/agents
+    open "https://github.com/apps/$(jq -r .slug ~/sync-app.json)/installations/new"
+    rm ~/sync-app.json
+    ```
+
+   The answer holds the private key and the App's client secret, so the file is readable only by you and removed at
+   the end. In the page that opens, install the App on the-backend-project for all repositories, so that a new
+   repository is synced too.
+
+3. Run the workflow once, to check that it works:
+
+    ```shell
+    gh workflow run sync-shared-files.yml --repo the-backend-project/agents
+    gh run watch --repo the-backend-project/agents
+    ```
 
 The App's commits and pull requests are made as its bot account, `<app>[bot]`.
 
