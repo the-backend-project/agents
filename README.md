@@ -35,7 +35,9 @@ docs site or its dependency updates issue, it skips where the repository doesn't
 
 The board is shared by all the repositories, so an issue on it may belong to another repository than the worktree, as
 when JetBrains Air made the worktree from the project the session was started from. Before it changes anything, the
-agent checks that the issue you named belongs to the worktree's repository. If it doesn't, it tells you so and offers
+agent checks that the issue you named belongs to the worktree's repository. For a bare number, which names an issue in
+every repository, it first shows you the worktree's repository's issue with that number and asks whether that is the
+one you meant: name the repository, as in `backend#N`, to skip the question. If it doesn't, it tells you so and offers
 to move the issue to the worktree's repository, as for an issue about the `/fix` skill opened in another repository.
 If you decline, it stops, and you start it in a worktree of the issue's repository. The agent then:
 

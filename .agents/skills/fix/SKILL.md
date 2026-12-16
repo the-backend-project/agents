@@ -46,18 +46,25 @@ only works on the issues of the organization. Before you change anything, look
 the issue up in the repository it names, `<repo>` for a bare number:
 
 ```sh
-gh issue view N --repo the-backend-project/<name> --json url --jq .url
+gh issue view N --repo the-backend-project/<name> --json url,title --jq '.url + " " + .title'
 ```
 
 - If there is no such issue, stop and tell the user, and ask them to name it
   with its repository, as in `<name>#N`, if it belongs to another one. The board
   is shared by all the repositories of the organization, so an issue on it may
   be of any of them.
+- If the user gave a bare number, `N` or `#N`, it may have been meant for another
+  repository than the worktree's, as when JetBrains Air made the worktree from
+  the project the session was started from, before it saw the prompt: a number
+  names an issue in every repository. Ask the user, with the agent's tool for
+  asking the user questions if it has one, whether the printed issue, by its
+  repository, number and title, is the one they meant, and change nothing until
+  they answer. If it isn't, stop and ask them to name it with its repository, as
+  in `<name>#N`. When they name the repository, there is nothing to confirm.
 - If the printed URL is of another repository than `<repo>` (compare the names
   without regard to case), the issue and the worktree belong to different
-  repositories, as when JetBrains Air made the worktree from the project the
-  session was started from, before it saw the prompt. Don't assign the issue,
-  move it on the board or touch the branch. Tell the user which repository the
+  repositories, as when Air made the worktree from the wrong project. Don't
+  assign the issue, move it on the board or touch the branch. Tell the user which repository the
   issue belongs to and which one the worktree is of, and ask them, with the
   agent's tool for asking the user questions if it has one, whether to move the
   issue to `<repo>`, as for an issue about a skill or convention that the
