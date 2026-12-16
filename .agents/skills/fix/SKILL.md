@@ -39,49 +39,12 @@ variable (see step 4).
   are pushed to the fork (usually `origin`).
 
 The user names the issue as GitHub writes references: `N` or `#N` for an issue
-of `<repo>`, `<name>#N` for one of the repository `the-backend-project/<name>`,
-`the-backend-project/<name>#N`, or the issue's URL. If it names a repository of
+of `<repo>`, `<other>#N` for one of the repository `the-backend-project/<other>`,
+`the-backend-project/<other>#N`, or the issue's URL. The repository it names,
+`<repo>` for a bare number, is `<issue-repo>` below. If it names a repository of
 another owner, or a URL that isn't an issue's, stop and tell the user: the skill
-only works on the issues of the organization. Before you change anything, look
-the issue up in the repository it names, `<repo>` for a bare number:
-
-```sh
-gh issue view N --repo the-backend-project/<name> --json url,title --jq '.url + " " + .title'
-```
-
-- If there is no such issue, stop and tell the user, and ask them to name it
-  with its repository, as in `<name>#N`, if it belongs to another one. The board
-  is shared by all the repositories of the organization, so an issue on it may
-  be of any of them.
-- If the user gave a bare number, `N` or `#N`, it may have been meant for another
-  repository than the worktree's, as when JetBrains Air made the worktree from
-  the project the session was started from, before it saw the prompt: a number
-  names an issue in every repository. Ask the user, with the agent's tool for
-  asking the user questions if it has one, whether the printed issue, by its
-  repository, number and title, is the one they meant, and change nothing until
-  they answer. If it isn't, stop and ask them to name it with its repository, as
-  in `<name>#N`. When they name the repository, there is nothing to confirm.
-- If the printed URL is of another repository than `<repo>` (compare the names
-  without regard to case), the issue and the worktree belong to different
-  repositories, as when Air made the worktree from the wrong project. Don't
-  assign the issue, move it on the board or touch the branch. Tell the user which repository the
-  issue belongs to and which one the worktree is of, and ask them, with the
-  agent's tool for asking the user questions if it has one, whether to move the
-  issue to `<repo>`, as for an issue about a skill or convention that the
-  repositories copy from `agents` but was opened in one of them:
-  - **Move it**: transfer the issue, with the repository and number from the
-    printed URL in place of `<name>` and N:
-
-    ```sh
-    gh issue transfer N <repo> --repo the-backend-project/<name>
-    ```
-
-    It prints the issue's new URL. The issue gets a new number in `<repo>`, its
-    number from now on: N below. If the transfer fails, for example because the
-    user can't write to both repositories, stop and tell the user why.
-  - **Don't move it**: stop and change nothing. The user starts the agent again
-    in a worktree of the issue's repository; with Air, from a project that is a
-    checkout of that repository.
+only works on the issues of the organization. Step 1 checks that the issue
+belongs to `<repo>`.
 
 Some steps name files, scripts and skills that only some repositories have, such as
 `backend`'s `docs/modules.md` or `/serve-docs`. Follow those steps where the
@@ -130,6 +93,53 @@ repository has what they name, and skip them where it doesn't. The repository's
    parent of the `--git-common-dir` above), tell the user the same reasons and
    that they can move it with `git worktree move`, from the main checkout, once
    no agent works in it. Then go on there.
+
+   Then check the issue, before you change anything:
+
+   ```sh
+   gh issue view N --repo <issue-repo> --json url,title,state,assignees,labels,milestone,closedByPullRequestsReferences
+   ```
+
+   - If there is no such issue, stop and tell the user, and ask them to name it
+     with its repository, as in `backend#N`, if it belongs to another one. The
+     board is shared by all the repositories of the organization, so an issue on
+     it may be of any of them.
+   - If its `url` is of another repository than `<repo>` (compare the names
+     without regard to case; GitHub follows an issue that was transferred), the
+     issue and the worktree belong to different repositories, as when JetBrains
+     Air made the worktree from the project the session was started from, before
+     it saw the prompt. If the issue is closed, stop and tell the user. Otherwise
+     tell the user which repository the issue belongs to, by its URL and title,
+     and which one the worktree is of, and ask them a single question, with the
+     agent's tool for asking the user questions if it has one, whether to move
+     the issue to `<repo>`, as for an issue about a skill or convention that the
+     repositories copy from `agents` but was opened in one of them. Say in the
+     question that GitHub drops the labels and the milestone that `<repo>`
+     doesn't have, and, if anyone other than the user `gh` is logged in as is
+     assigned or the issue has linked pull requests, that work on it may have
+     started in its repository, so that stopping is likely the right answer.
+     - **Move it**: transfer the issue, with `<issue-repo>` and N taken from
+       its `url`:
+
+       ```sh
+       gh issue transfer N <repo> --repo <issue-repo>
+       ```
+
+       It prints the issue's new URL. The issue gets a new number in `<repo>`,
+       its number from now on: N below. Tell the user the new URL, and which of
+       the labels and milestone printed above it lost, if any, as
+       `gh issue view N --repo <repo> --json labels,milestone` shows. If the transfer
+       fails, for example because the user can't write to both repositories,
+       stop and tell the user why.
+     - **Don't move it**: stop and change nothing. The user starts the agent
+       again in a worktree of the issue's repository; with Air, from a project
+       that is a checkout of that repository.
+   - Otherwise, if the user gave a bare number, `N` or `#N`, it may have been
+     meant for another repository than the worktree's, since a number names an
+     issue in every repository. Ask the user whether the issue, by its URL and
+     title, is the one they meant, and change nothing until they answer. If it
+     isn't, stop and ask them to name it with its repository, as in `backend#N`.
+     When they named the repository, there is nothing to confirm.
 
    Then look for earlier work on the issue: worktrees, branches, here or only on
    a remote, and pull requests.

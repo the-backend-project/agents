@@ -34,12 +34,14 @@ organization's board. Steps that need what only some repositories have, such as 
 docs site or its dependency updates issue, it skips where the repository doesn't have them.
 
 The board is shared by all the repositories, so an issue on it may belong to another repository than the worktree, as
-when JetBrains Air made the worktree from the project the session was started from. Before it changes anything, the
-agent checks that the issue you named belongs to the worktree's repository. For a bare number, which names an issue in
-every repository, it first shows you the worktree's repository's issue with that number and asks whether that is the
-one you meant: name the repository, as in `backend#N`, to skip the question. If it doesn't, it tells you so and offers
-to move the issue to the worktree's repository, as for an issue about the `/fix` skill opened in another repository.
-If you decline, it stops, and you start it in a worktree of the issue's repository. The agent then:
+when JetBrains Air made the worktree from the project the session was started from. Before it changes anything, and
+after checking that it runs in a worktree, the agent checks that the issue you named belongs to the worktree's
+repository. If it doesn't, it tells you so and offers to move the issue to the worktree's repository, as for an issue
+about the `/fix` skill opened in another repository. It warns that GitHub drops the labels and milestone the worktree's
+repository doesn't have, and that work may have started in the issue's repository if it is assigned to someone else or
+has linked pull requests. If you decline, it stops, and you start it in a worktree of the issue's repository. For a bare
+number, which names an issue in every repository, it shows you the worktree's repository's issue with that number and
+asks whether that is the one you meant: name the repository, as in `backend#N`, to skip the question. The agent then:
 
 1. Assigns the issue to you (the user `gh` is logged in as) and moves it to In Progress on the board. If someone else,
    such as another agent's account, is already assigned, it asks you first. Without write access to the repository it
