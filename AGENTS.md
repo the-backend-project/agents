@@ -1,9 +1,9 @@
 # Conventions for coding agents
 
 This file holds the conventions every contributor's coding agent follows in this repository, which holds what the
-agents need in every repository of the-backend-project: the Docker Sandbox kits in `docker-sbx`, the `/fix` skill and
-the conventions below. Mistral Vibe reads it directly, and Claude Code reads it through [CLAUDE.md](CLAUDE.md). How the
-agents are set up is described in the [README](README.md). Keep personal setup out of this file, such as the GitHub
+agents need in every repository of the-backend-project: the Docker Sandbox kits in `docker-sbx`, the skills `/fix` and
+`/release`, and the conventions below. Mistral Vibe reads it directly, and Claude Code reads it through
+[CLAUDE.md](CLAUDE.md). How the agents are set up is described in the [README](README.md). Keep personal setup out of this file, such as the GitHub
 account an agent uses, how tools get on the PATH, or Podman instead of Docker. It belongs in the agent's user-level
 instructions or memory.
 
@@ -54,7 +54,10 @@ is missing.
 
 - `/fix N` takes issue N from the board to a pull request, following the conventions above. See
   [The `/fix` skill](https://github.com/the-backend-project/agents#the-fix-skill).
-- `/fix` and this part of `AGENTS.md` are copied from
+- `/release V` releases the repository's library as version V to GitHub Packages, raises `main` to the next snapshot
+  and opens issues in the repositories that have to adapt. See
+  [The `/release` skill](https://github.com/the-backend-project/agents#the-release-skill).
+- `/fix`, `/release` and this part of `AGENTS.md` are copied from
   [the-backend-project/agents](https://github.com/the-backend-project/agents), and a check fails when a copy differs.
   Change them there, not in a copy.
 <!-- END shared conventions -->

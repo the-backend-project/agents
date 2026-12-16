@@ -7,8 +7,8 @@ each on its own issue.
 
 This repository holds what the agents need in every repository of the organization:
 
-- The [`/fix` skill](#the-fix-skill) and the conventions that every repository's agents follow, which each repository
-  copies (see [Shared conventions and skills](#shared-conventions-and-skills)).
+- The skills [`/fix`](#the-fix-skill) and [`/release`](#the-release-skill), and the conventions that every repository's
+  agents follow, which each repository copies (see [Shared conventions and skills](#shared-conventions-and-skills)).
 - The [kits](#sandboxing) for running the agents in a Docker Sandbox, in [docker-sbx](docker-sbx):
   [base](docker-sbx/base), which every sandbox has, [github-packages](docker-sbx/github-packages), for the
   repositories that build on the backend's libraries, and [vibe-acp](docker-sbx/vibe-acp),
@@ -57,6 +57,31 @@ The skill runs commands that change things, such as `git push` and `gh pr create
 agents, `.claude/settings.json` and `.vibe/config.toml`, allow these without asking, as this repository's do. Vibe asks
 for any command that uses shell variables or command substitution (`$(...)`), which is why the skill passes values
 between commands literally.
+
+## The `/release` skill
+
+The skill [`/release`](.agents/skills/release) releases the library of a repository that publishes to GitHub Packages,
+such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/release` to have it propose a version,
+in a worktree of the repository (see [Worktrees](#worktrees)). It needs write access to the repository. The agent then:
+
+1. Checks that what is to be released is merged, and that the build of the last commit of `main` passed.
+2. Proposes a version if you gave none, from the pull requests since the last release: while below 1.0.0, the next
+   minor version if one of them breaks something another repository relies on, and the next patch version otherwise.
+   It names the breaking changes it found, and asks you.
+3. Shows you the tag, the commit and the release notes that GitHub generates from the pull requests, and waits for you
+   to confirm. Then it creates the release on that commit, which starts the repository's workflow `maven-deploy.yml`
+   that publishes the library. A published version can't be replaced, which is why it waits for you here.
+4. Waits for the workflow, and stops and tells you why if it fails.
+5. Raises the version on `main` to the next snapshot, such as `0.7.0-SNAPSHOT` after `0.6.0`, in a pull request.
+6. Finds the repositories of the organization that depend on what changed, as a Maven dependency, by the conventions
+   they rely on, such as those of `backend`'s
+   [Deploying the applications](https://the-backend-project.github.io/backend/deployment/), or in their documentation.
+   In each it opens an issue, or comments on an open one that covers it, saying what changed and how to adapt, and adds
+   new issues to the board as Todo.
+
+The agent asks for your approval of `gh release create` too: like this repository's `.claude/settings.json` and
+`.vibe/config.toml`, the settings of a repository allow `gh release view`, `gh release list` and `gh run watch` without
+asking, but not `gh release create`.
 
 ## Shared conventions and skills
 
