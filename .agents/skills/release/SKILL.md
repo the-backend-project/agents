@@ -102,13 +102,16 @@ its contributing guide or README may describe releases too, such as `backend`'s
    Then check that the build of `<sha>` passed. The rulesets of `main` take only
    pull requests, which must pass the repository's required checks with their
    branch up to date with `main`, so the required checks of the pull request that
-   made `<sha>` are the build of its code. Find that pull request, and its
-   required checks:
+   made `<sha>` are the build of its code. Find that pull request, the one whose
+   merge commit is `<sha>`, and its required checks:
 
    ```sh
-   gh pr list --repo <repo> --state merged --search <sha> --json number,title
+   gh api repos/<repo>/commits/<sha>/pulls --jq '.[] | select(.merge_commit_sha == "<sha>") | "\(.number) \(.title)"'
    gh pr checks <number> --repo <repo> --required
    ```
+
+   Don't take another pull request that contains `<sha>`, such as one whose branch
+   merged `main` after `<sha>`: its checks built other code.
 
    Every required check must have passed, or been skipped. Don't take the runs of
    `<sha>` on `main` for the build instead: which of them build the code differs

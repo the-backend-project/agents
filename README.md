@@ -93,9 +93,12 @@ in a worktree of the repository (see [Worktrees](#worktrees)). It needs write ac
    In each it opens an issue, or comments on an open one that covers it, saying what changed and how to adapt, and adds
    new issues to the board as Todo.
 
-The agent asks for your approval of `gh release create` too: like this repository's `.claude/settings.json` and
-`.vibe/config.toml`, the settings of a repository allow `gh release view`, `gh release list` and `gh run watch` without
-asking, but not `gh release create`.
+In a [sandbox](#what-the-agents-can-do-in-the-sandbox), where neither agent asks before it runs a command, the skill's
+own stop before creating the release is all that guards it, so read what it shows you there before you confirm.
+Outside a sandbox, the agent also asks for your approval of `gh release create`, which this repository's
+`.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking, while they allow
+`gh release view`, `gh release list` and `gh run watch`. The settings aren't shared files: give each repository that
+releases the same entries in its own settings, or the agent asks for those commands too.
 
 ## Shared conventions and skills
 
