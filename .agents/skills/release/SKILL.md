@@ -145,11 +145,17 @@ its contributing guide or README may describe releases too, such as `backend`'s
    judge.
 
 4. **Confirm, then create the release.** Preview the notes GitHub generates from
-   the pull requests since the last release. This creates nothing:
+   the pull requests since the last release of step 3, written `<last-tag>`. This
+   creates nothing:
 
    ```sh
-   gh api repos/<repo>/releases/generate-notes -f tag_name=V -f target_commitish=<sha> --jq .body
+   gh api repos/<repo>/releases/generate-notes -f tag_name=V -f target_commitish=<sha> -f previous_tag_name=<last-tag> --jq .body
    ```
+
+   Name `<last-tag>` here and below, so that the notes cover the changes of
+   `git log <last-tag>..<sha>` in step 3: on its own, GitHub may start them from
+   another release, such as a patch of an older line made later. With no release
+   yet, leave out `previous_tag_name` here and `--notes-start-tag` below.
 
    Show the user the tag V, the commit `<sha>` with its title, the notes, and that
    creating the release publishes V, which can't be replaced. Then stop and ask
@@ -160,7 +166,7 @@ its contributing guide or README may describe releases too, such as `backend`'s
    have moved:
 
    ```sh
-   gh release create V --repo <repo> --target <sha> --title V --generate-notes
+   gh release create V --repo <repo> --target <sha> --title V --generate-notes --notes-start-tag <last-tag>
    ```
 
    Where the repository has a `.github/release.yml`, GitHub groups the notes by the
