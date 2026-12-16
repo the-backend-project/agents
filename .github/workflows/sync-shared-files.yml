@@ -1,0 +1,61 @@
+# Opens a pull request in each repository of the organization that uses the shared files, the skills and the shared
+# conventions in AGENTS.md, that brings them its copies of the ones on main here, or updates the one that is open (see
+# "Shared conventions and skills" in the README). GITHUB_TOKEN can't push to other repositories, and a pull request it
+# opens doesn't start their checks, so the job uses a token of the organization's GitHub App, whose client id is in the
+# variable SYNC_APP_CLIENT_ID and whose private key is in the secret SYNC_APP_PRIVATE_KEY of this repository.
+name: Sync the shared files
+
+on:
+  push:
+    branches: [ "main" ]
+    # The same paths as SHARED_PATHS in bin/open-sync-pull-requests.sh
+    paths:
+      - '.agents/skills/**'
+      - 'AGENTS.md'
+      - 'bin/sync-shared-files.sh'
+  workflow_dispatch:
+    inputs:
+      repositories:
+        description: 'Names of the repositories to sync, separated by spaces, or empty for all that use the shared files'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# One run at a time, so that two runs don't push the same branch
+concurrency:
+  group: sync-shared-files
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The history of the shared files, to list the commits a pull request brings
+          fetch-depth: 0
+      - name: Create a token of the GitHub App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open or update the pull requests
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          REPOSITORIES: ${{ inputs.repositories }}
+        run: |
+          gh auth setup-git
+          # Commits as the App's bot account
+          user_id=$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)
+          git config --global user.name "$APP_SLUG[bot]"
+          git config --global user.email "$user_id+$APP_SLUG[bot]@users.noreply.github.com"
+          # shellcheck disable=SC2086 # A list of names
+          bin/open-sync-pull-requests.sh $REPOSITORIES

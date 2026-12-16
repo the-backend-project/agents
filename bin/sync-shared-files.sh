@@ -141,7 +141,8 @@ if $check; then
     differs=true
   fi
   if $differs; then
-    echo "Change the shared files in the-backend-project/agents, and copy them into this repository with its" >&2
+    echo "Change the shared files in the-backend-project/agents. Once the change is on main there, a pull request" >&2
+    echo "from the branch sync-shared-files brings the copies into this repository, or copy them with its" >&2
     echo "bin/sync-shared-files.sh <checkout of this repository>." >&2
     exit 1
   fi

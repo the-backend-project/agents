@@ -108,12 +108,26 @@ files: give each repository that releases the same entries in its own settings, 
 ## Shared conventions and skills
 
 An agent reads only the `AGENTS.md` and the skills of the repository it works in. So each repository has a copy of
-the shared ones, made with [bin/sync-shared-files.sh](bin/sync-shared-files.sh) from a checkout of this repository:
+the shared ones, made with [bin/sync-shared-files.sh](bin/sync-shared-files.sh):
 
 - The skills in [.agents/skills](.agents/skills), which Claude Code finds through the symbolic link `.claude/skills`.
 - The part of [AGENTS.md](AGENTS.md) between the lines `<!-- BEGIN shared conventions ... -->` and
   `<!-- END shared conventions -->`: the Git and GitHub conventions and the rules for skills. The rest of a
   repository's `AGENTS.md` is its own, such as how to build and test it.
+
+Change the shared files here. Once the change is on `main`, the workflow
+[Sync the shared files](.github/workflows/sync-shared-files.yml) brings it into the other repositories, with
+[bin/open-sync-pull-requests.sh](bin/open-sync-pull-requests.sh): in each repository that uses the shared files, which
+it finds by their workflow `check-shared-files.yml` (see below), it runs `bin/sync-shared-files.sh` and, if anything
+changed, pushes the branch `sync-shared-files` and opens a pull request from it, or updates the one that is open. The
+pull request lists the commits of this repository that it brings, and merges itself, with auto-merge, once it is
+approved, as the rulesets of `main` require. It is approved by a person, since conventions change what the agents do.
+The branch isn't force-pushed: when it is there already, `main` is merged into it. When the copies on `main` are the
+same as here again, such as after a sync by hand, the open pull request is closed. The workflow can be run by hand
+too, for all repositories or those named.
+
+Run the script yourself, with your own `gh` login, to sync without waiting for the workflow, or to set up a
+repository that doesn't use the shared files yet, such as a new one:
 
 ```shell
 cd ~/repos/agents
@@ -121,8 +135,7 @@ git pull
 bin/sync-shared-files.sh ~/repos/worktrees/<repository>-<branch>
 ```
 
-The same command sets up a repository that doesn't use the shared files yet, such as a new one, by adding what is
-missing:
+It sets up a repository by adding what is missing:
 
 - `AGENTS.md`, or, in an `AGENTS.md` without the marker lines, the shared part at its end. Remove any older copy of the
   conventions above it, and add what only the repository needs, such as how to build and test it.
@@ -131,8 +144,9 @@ missing:
 - The workflow below.
 
 The workflow [check-shared-files](.github/workflows/check-shared-files.yml) compares the copies with `main` of this
-repository and fails where they differ, or where `CLAUDE.md` or `.claude/skills` is missing. Each repository runs it
-on its pull requests, from a workflow of its own, `.github/workflows/check-shared-files.yml`:
+repository and fails where they differ, or where `CLAUDE.md` or `.claude/skills` is missing, with an annotation that
+points to the open pull request from `sync-shared-files`. Each repository runs it on its pull requests, from a workflow
+of its own, `.github/workflows/check-shared-files.yml`:
 
 ```yaml
 name: Check the shared files
@@ -146,11 +160,70 @@ jobs:
     uses: the-backend-project/agents/.github/workflows/check-shared-files.yml@main
 ```
 
-Change the shared files here, then open a pull request in each repository with the new copies. Until then, the check
-fails in the pull requests of a repository that doesn't have them, which is why it isn't a required check. Copies,
-rather than a kit that installs the conventions and skills as the agents' user-level instructions, work outside a
-sandbox too, with both agents, and keep the conventions with the code they apply to, so that a pull request changes
-both together.
+Until the sync pull request is merged, the check fails in the other pull requests of the repository, which is why it
+isn't a required check: approve the sync, then update their branches. Copies, rather than a kit that installs the
+conventions and skills as the agents' user-level instructions, work outside a sandbox too, with both agents, and keep
+the conventions with the code they apply to, so that a pull request changes both together.
+
+### The GitHub App of the sync
+
+The job's own token, `GITHUB_TOKEN`, can't push to other repositories, and the checks of a pull request it opens don't
+start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, which isn't tied
+to a person and expires after an hour. An owner of the organization sets it up once, on their own computer, since two
+of the steps are in the browser. GitHub has no command that creates an App, so the first step goes through its
+[manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest): a page
+that posts the App's settings to GitHub, where you confirm them.
+
+1. Create the App. The manifest gives it no webhook, keeps it private to the organization, and gives it the repository
+   permissions Contents and Pull requests, both Read and write. It needs no other permission: the workflow syncs only
+   repositories that have `check-shared-files.yml` already, and so doesn't change their workflows.
+
+    ```shell
+    cat > /tmp/sync-app.html <<'EOF'
+    <form id="f" method="post" action="https://github.com/organizations/the-backend-project/settings/apps/new?state=sync">
+    <input type="hidden" name="manifest" value='{
+      "name": "the-backend-project-sync",
+      "url": "https://github.com/the-backend-project/agents#the-github-app-of-the-sync",
+      "hook_attributes": {"url": "https://github.com/the-backend-project/agents", "active": false},
+      "redirect_url": "https://github.com/the-backend-project/agents",
+      "public": false,
+      "default_permissions": {"contents": "write", "pull_requests": "write"},
+      "default_events": []
+    }'>
+    </form>
+    <script>document.getElementById("f").submit()</script>
+    EOF
+    open /tmp/sync-app.html
+    ```
+
+   Click Create GitHub App. GitHub then sends the browser to
+   `https://github.com/the-backend-project/agents?code=<code>&state=sync`: copy the code, which expires after an hour.
+   If the name is taken, choose another in the manifest.
+
+2. Store the App's client id in the variable `SYNC_APP_CLIENT_ID` and its private key in the secret
+   `SYNC_APP_PRIVATE_KEY` of this repository, then install the App, with the code in place of `<code>`:
+
+    ```shell
+    umask 077
+    gh api -X POST app-manifests/<code>/conversions > ~/sync-app.json
+    gh variable set SYNC_APP_CLIENT_ID --repo the-backend-project/agents --body "$(jq -r .client_id ~/sync-app.json)"
+    jq -r .pem ~/sync-app.json | gh secret set SYNC_APP_PRIVATE_KEY --repo the-backend-project/agents
+    open "https://github.com/apps/$(jq -r .slug ~/sync-app.json)/installations/new"
+    rm ~/sync-app.json
+    ```
+
+   The answer holds the private key and the App's client secret, so the file is readable only by you and removed at
+   the end. In the page that opens, install the App on the-backend-project for all repositories, so that a new
+   repository is synced too.
+
+3. Run the workflow once, to check that it works:
+
+    ```shell
+    gh workflow run sync-shared-files.yml --repo the-backend-project/agents
+    gh run watch --repo the-backend-project/agents
+    ```
+
+The App's commits and pull requests are made as its bot account, `<app>[bot]`.
 
 ## Worktrees
 
