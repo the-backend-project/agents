@@ -387,9 +387,9 @@ The repositories that build on the backend's libraries, such as `transport-kafka
 proxy unless its `settings.xml` names it, so Maven gets `401 Unauthorized` there without the kit
 [docker-sbx/github-packages](docker-sbx/github-packages). The kit allows the host, and
 `github-registry-files.githubusercontent.com`, where it redirects to the files, and declares a service of its own,
-`github-packages`, whose token the proxy adds to the requests to `maven.pkg.github.com`. At every start of the sandbox it writes
-`~/.m2/settings.xml`, which sends Maven through the proxy, with a header for the repository `github` that the proxy
-fills in. The kit leaves a `settings.xml` it didn't write as it is. It needs a kit with Maven that makes Java trust the
+`github-packages`, whose token the proxy adds to the requests to `maven.pkg.github.com`. At every start of the sandbox
+it writes `~/.m2/settings.xml`, which sends Maven through the proxy. The file names no server, so a repository of
+GitHub Packages may have any id in the pom, such as `github` or `github-backend`. The kit leaves a `settings.xml` it didn't write as it is. It needs a kit with Maven that makes Java trust the
 proxy's CA, such as `backend`'s Java kit.
 
 1. Give the agent's `gh` login the scope `read:packages`, on the host:
