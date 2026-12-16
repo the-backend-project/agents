@@ -95,21 +95,34 @@ its contributing guide or README may describe releases too, such as `backend`'s
    gh run list --repo <repo> --commit <sha> --json databaseId,workflowName,event,status,conclusion
    ```
 
-   Every run of an event `push` must have the conclusion `success`. Wait for a run
-   that is still going, with `gh run watch <id> --repo <repo> --exit-status`. If a
-   run failed, or there are none, stop and tell the user: a release is made from a
-   commit whose build passed. Don't release from another commit than `<sha>`
-   without asking.
+   Every run of an event `push` must have the conclusion `success`, or `skipped` or
+   `neutral`, as a workflow whose paths or conditions leave the commit out has.
+   Wait for a run that is still going, with `gh run watch <id> --repo <repo>
+   --exit-status`. If a run failed, stop and tell the user: a release is made from
+   a commit whose build passed.
+
+   If there are no runs of an event `push`, as in a repository whose build runs
+   only on pull requests, check the pull request that `<sha>` merged instead:
+
+   ```sh
+   gh pr list --repo <repo> --state merged --search <sha> --json number,title
+   gh pr checks <number> --repo <repo>
+   ```
+
+   Its checks must have passed, or been skipped. If there is no such pull request
+   either, stop and ask the user whether to release a commit nothing has built.
+   Don't release from another commit than `<sha>` without asking.
 
 3. **Choose the version.** Find the last release, and the version on `main`, the
    project's own `<version>` in the root `pom.xml` (not that of its `<parent>`):
 
    ```sh
-   gh release list --repo <repo> --exclude-drafts --exclude-pre-releases --json tagName,publishedAt
+   gh release list --repo <repo> --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName,publishedAt
    git show <sha>:pom.xml
    ```
 
-   The last release is the one with the highest version among the tags, compared
+   Pass `--limit`, since `gh release list` lists only the 30 newest otherwise. The
+   last release is the one with the highest version among the tags, compared
    as numbers part by part (`0.10.0` is higher than `0.9.0`), not the first in the
    list, which is ordered by date: a patch of an older line, such as `0.5.2` made
    after `0.6.0`, comes first there.
@@ -239,8 +252,9 @@ its contributing guide or README may describe releases too, such as `backend`'s
    again (step 3) with each repository that uses the library in mind.
 
    Find the repositories of the organization that depend on the library, among
-   those that aren't archived (`gh repo list the-backend-project --no-archived
-   --json name`):
+   those that aren't archived, with a `--limit` above their number, since only 30
+   are listed otherwise
+   (`gh repo list the-backend-project --no-archived --limit 1000 --json name`):
 
    - As a Maven dependency: the `groupId` and `artifactId`s the release publishes,
      in their poms, and the property that holds the version, such as
