@@ -58,8 +58,10 @@ its contributing guide or README may describe releases too, such as `backend`'s
    git worktree add --no-track -b release-V <worktree-dir>/<repository>-release-V <base>/main
    ```
 
-   If the worktree's branch has commits of its own (`git log <base>/main..HEAD`) or
-   `git status` shows changes, they may be the user's: ask before going on.
+   If `git status` shows changes, they may be the user's: stop, and ask the user to
+   commit or move them, or to start you in a fresh worktree. Commits on the
+   worktree's branch stay where they are: step 6 starts a branch of its own from
+   `main`, so they don't go into its pull request.
 
 2. **Check what is to be released.** Fetch the branches and tags:
 
@@ -68,7 +70,18 @@ its contributing guide or README may describe releases too, such as `backend`'s
    git rev-parse <base>/main
    ```
 
-   The printed commit is the one to release, written `<sha>` below. If the user
+   The printed commit is the one to release, written `<sha>` below. Check that the
+   repository publishes a library the way this skill expects, before anything else:
+
+   ```sh
+   git ls-tree --name-only <sha> -- pom.xml .github/workflows/maven-deploy.yml
+   ```
+
+   If it doesn't print both files, the repository has no library to release, or
+   publishes it another way: stop, and tell the user what is missing. Don't create a
+   release there, since a release and its tag are public as soon as they exist.
+
+   If the user
    named pull requests or issues that the release must have, check that they are
    merged into it: `gh pr view <number> --repo <repo> --json state,mergeCommit`, or
    the pull request that closed the issue. List the pull requests still open
@@ -92,9 +105,14 @@ its contributing guide or README may describe releases too, such as `backend`'s
    project's own `<version>` in the root `pom.xml` (not that of its `<parent>`):
 
    ```sh
-   gh release list --repo <repo> --limit 1 --json tagName,publishedAt
+   gh release list --repo <repo> --exclude-drafts --exclude-pre-releases --json tagName,publishedAt
    git show <sha>:pom.xml
    ```
+
+   The last release is the one with the highest version among the tags, compared
+   as numbers part by part (`0.10.0` is higher than `0.9.0`), not the first in the
+   list, which is ordered by date: a patch of an older line, such as `0.5.2` made
+   after `0.6.0`, comes first there.
 
    List what has been merged since the last release, `git log --oneline
    <last-tag>..<sha>`, and read the pull requests, which the squash commits name
@@ -105,7 +123,15 @@ its contributing guide or README may describe releases too, such as `backend`'s
    `docs/deployment.md` describes.
 
    If the user gave a version, check that it is higher than the last release and
-   isn't taken, and use it. Otherwise ask the user, with the agent's tool for
+   isn't taken, by a tag or by a release, a draft included, and use it:
+
+   ```sh
+   git tag -l V
+   gh release view V --repo <repo> --json tagName,isDraft
+   ```
+
+   The first should print nothing, and the second fail with "release not found".
+   Check a proposed version the same way before step 4. Otherwise ask the user, with the agent's tool for
    asking the user questions if it has one, and propose:
 
    - While below 1.0.0: the next minor version (`0.5.0` → `0.6.0`) if there is a
@@ -161,14 +187,19 @@ its contributing guide or README may describe releases too, such as `backend`'s
    after `0.6.0`. If the version on `main` (step 3) is already higher than V, as
    after a patch release, skip this step and say so.
 
-   Name the worktree's branch after the change, such as
-   `raise-version-to-0.7.0-snapshot`, and put it on `main`:
+   Start a new branch from `main`, named after the change, such as
+   `raise-version-to-0.7.0-snapshot`, so that nothing else on the worktree's
+   branch goes into the pull request:
 
    ```sh
    git fetch <base>
-   git branch -m raise-version-to-<s>
-   git rebase <base>/main
+   git switch -c raise-version-to-<s> <base>/main
    ```
+
+   If the branch the worktree was on has no commits of its own
+   (`git log <base>/main..<previous-branch>` prints nothing), as one an editor
+   created for the session, delete it with `git branch -D <previous-branch>`.
+   Otherwise leave it.
 
    Set the version of every pom, which also changes the versions of the modules in
    their dependencies on each other:

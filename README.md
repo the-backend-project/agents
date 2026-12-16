@@ -64,7 +64,9 @@ The skill [`/release`](.agents/skills/release) releases the library of a reposit
 such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/release` to have it propose a version,
 in a worktree of the repository (see [Worktrees](#worktrees)). It needs write access to the repository. The agent then:
 
-1. Checks that what is to be released is merged, and that the build of the last commit of `main` passed.
+1. Checks that the repository has a `pom.xml` and the workflow `maven-deploy.yml`, and stops where it doesn't, as in
+   this repository. Then checks that what is to be released is merged, and that the build of the last commit of `main`
+   passed.
 2. Proposes a version if you gave none, from the pull requests since the last release: while below 1.0.0, the next
    minor version if one of them breaks something another repository relies on, and the next patch version otherwise.
    It names the breaking changes it found, and asks you.
@@ -72,7 +74,8 @@ in a worktree of the repository (see [Worktrees](#worktrees)). It needs write ac
    to confirm. Then it creates the release on that commit, which starts the repository's workflow `maven-deploy.yml`
    that publishes the library. A published version can't be replaced, which is why it waits for you here.
 4. Waits for the workflow, and stops and tells you why if it fails.
-5. Raises the version on `main` to the next snapshot, such as `0.7.0-SNAPSHOT` after `0.6.0`, in a pull request.
+5. Raises the version on `main` to the next snapshot, such as `0.7.0-SNAPSHOT` after `0.6.0`, in a pull request from
+   a new branch on `main`.
 6. Finds the repositories of the organization that depend on what changed, as a Maven dependency, by the conventions
    they rely on, such as those of `backend`'s
    [Deploying the applications](https://the-backend-project.github.io/backend/deployment/), or in their documentation.
