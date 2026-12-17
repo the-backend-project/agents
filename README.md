@@ -16,6 +16,8 @@ This repository holds what the agents need in every repository of the organizati
 - The [settings and rulesets](#repository-settings-and-rulesets) that every repository of the organization has, in
   [repositories](repositories), with the script that sets a repository up and the workflow that checks them all.
 - The [actions that set up Maven](#maven-in-ci) in the workflows of the repositories that build with it.
+- The [workflow that deploys to Azure](#deploying-to-azure) a Pulumi program of a repository, such as one using
+  [deploy-azure](https://github.com/the-backend-project/deploy-azure).
 
 What only one repository needs stays in that repository: how to build and test it in its `AGENTS.md`, its own skills,
 and a kit with its toolchain, such as `backend`'s Java kit, described in
@@ -719,6 +721,44 @@ Maven resolved everything, so every build downloads what that cache lacks until 
 
 The workflow [Check the Maven actions](.github/workflows/check-maven-actions.yml) tries the actions on a pull request
 that changes them. Once they are on `main`, every repository's next build uses them.
+
+## Deploying to Azure
+
+The reusable workflow [deploy-azure.yml](.github/workflows/deploy-azure.yml) deploys a stack of a Pulumi program written
+in Java, such as one using the `FunctionsApp` component of
+[deploy-azure](https://github.com/the-backend-project/deploy-azure), from a workflow of a repository, e.g. once a
+release has published its images:
+
+```yaml
+jobs:
+  deploy:
+    uses: the-backend-project/agents/.github/workflows/deploy-azure.yml@main
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    with:
+      working-directory: modules/tools/deploy
+      stack: demo
+      maven-args: -pl :ncpeh-deploy -am
+      servers: github github-transport-kafka github-deploy-azure
+      config: |
+        apiImage=ghcr.io/the-backend-project/ncpeh-api@sha256:<digest>
+```
+
+It runs in a GitHub environment, `azure` unless `environment` names another, whose protection rules, such as required
+reviewers, apply. deploy-azure's
+[bin/bootstrap-github.sh](https://github.com/the-backend-project/deploy-azure#deploying-from-github-actions) sets the
+environment up, once, with the variables the workflow reads: the service principal it logs in to Azure as with OpenID
+Connect, so the repository has no Azure secrets, the Pulumi backend in Azure Blob Storage, and the key in Key Vault
+that encrypts the secrets of the stack configuration.
+
+The workflow builds the program with `mvn package` and `maven-args`, with Maven set up by
+[set-up-maven](#maven-in-ci), selects the stack, creating it if it doesn't exist, sets the settings of `config` with
+`pulumi config set --path`, and runs `pulumi up`. The configuration of the stack, `Pulumi.<stack>.yaml` in
+`working-directory`, is committed, its secrets encrypted with the key, so `config` is for what differs between
+deployments, such as images pinned by digest, and never for secrets. The stack's outputs are the workflow's output
+`outputs`, as JSON, and are listed in the summary of the run. One deployment of a stack runs at a time.
 
 ## Repository settings and rulesets
 
