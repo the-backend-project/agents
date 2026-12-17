@@ -84,13 +84,16 @@ in a worktree of the repository (see [Worktrees](#worktrees)). It needs write ac
 2. Works out the version the pull requests since the last release call for: while below 1.0.0, the next minor version
    if one of them breaks something another repository relies on, and the next patch version otherwise. It proposes
    that version if you gave none, and warns you if you gave a lower one. It names the breaking changes it found, and
-   asks you.
+   asks you. If the version on `main` wasn't raised after the last release, it tells you, and names the open pull
+   request that raises it.
 3. Shows you the tag, the commit and the release notes that GitHub generates from the pull requests, and waits for you
    to confirm. Then it creates the release on that commit, which starts the repository's workflow `maven-deploy.yml`
    that publishes the library. A published version can't be replaced, which is why it waits for you here.
 4. Waits for the workflow, and stops and tells you why if it fails.
 5. Raises the version on `main` to the next snapshot, such as `0.7.0-SNAPSHOT` after `0.6.0`, in a pull request from
-   a new branch on `main`.
+   a new branch on `main`. It closes the open pull requests that raise the version to a lower one, such as one left
+   open after the release before, as superseded by it, and deletes their branches where the skill made them, named
+   `raise-version-to-*`. It leaves a branch of any other name, and a raise to a higher version, to you.
 6. Finds the repositories of the organization that depend on what changed, as a Maven dependency, by the conventions
    they rely on, such as those of `backend`'s
    [Deploying the applications](https://the-backend-project.github.io/backend/deployment/), or in their documentation.
@@ -102,9 +105,10 @@ own stop before creating the release is all that guards it, so read what it show
 Outside a sandbox, the agent also asks for your approval of `gh release create`, which this repository's
 `.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking. It asks for many
 other commands of the skill too, such as `gh api`, which can change things as well as read them, `git merge-base`,
-`git rev-list`, `mvn versions:set`, `gh issue create` and `gh issue comment`, so read what each prompt is for rather
-than approving them all. The settings allow `gh release view`, `gh release list` and `gh run watch`. They aren't shared
-files: give each repository that releases the same entries in its own settings, or the agent asks for those too.
+`git rev-list`, `mvn versions:set`, `gh pr close`, `gh issue create` and `gh issue comment`, so read what each prompt
+is for rather than approving them all. The settings allow `gh release view`, `gh release list` and `gh run watch`, and
+`git push`, with which the skill deletes the branch of a raise it closed, after you approved closing it. They aren't
+shared files: give each repository that releases the same entries in its own settings, or the agent asks for those too.
 
 ## Shared conventions and skills
 
