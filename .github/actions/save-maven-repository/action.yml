@@ -1,0 +1,19 @@
+# Saves the Maven repository that set-up-maven restored, as the cache of its build, after the build succeeded on the
+# default branch, and only when the poms changed, as a cache is never overwritten. A pull request can restore the caches
+# of its own branch and of the default branch, so it doesn't save one: the next pull request couldn't use it. A cache
+# saved only after a build succeeded holds everything the build resolves, which a build that stopped half-way doesn't.
+#
+# Run it as a step after the build, without an if, so that it is skipped when the build fails (see set-up-maven).
+name: Save the Maven repository
+description: Saves the Maven repository as the cache of the build that set-up-maven named, after a build on the default branch
+
+runs:
+  using: composite
+  steps:
+    - if: >-
+        github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+        && env.MAVEN_REPOSITORY_CACHE_KEY != '' && env.MAVEN_REPOSITORY_CACHE_HIT != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.m2/repository
+        key: ${{ env.MAVEN_REPOSITORY_CACHE_KEY }}

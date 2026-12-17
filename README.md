@@ -15,6 +15,7 @@ This repository holds what the agents need in every repository of the organizati
   [intellij-mcp](docker-sbx/intellij-mcp) and [web](docker-sbx/web), which you add when you want them.
 - The [settings and rulesets](#repository-settings-and-rulesets) that every repository of the organization has, in
   [repositories](repositories), with the script that sets a repository up and the workflow that checks them all.
+- The [actions that set up Maven](#maven-in-ci) in the workflows of the repositories that build with it.
 
 What only one repository needs stays in that repository: how to build and test it in its `AGENTS.md`, its own skills,
 and a kit with its toolchain, such as `backend`'s Java kit, described in
@@ -683,6 +684,41 @@ To take a repository over, an owner, here with `gh`:
    webhooks and secrets.
 
 If the organization moves to GitHub Team, organization rulesets that target all repositories can replace the takeover.
+
+## Maven in CI
+
+Maven Central rate-limits the runners of GitHub, whose IP addresses many other projects share: it answers HTTP 429
+(Too Many Requests), and the build fails. The repositories that build with Maven therefore set it up in their workflows
+with two actions of this repository, which they use from `main`:
+
+- [set-up-maven](.github/actions/set-up-maven/action.yml) sets up Java and restores the Maven repository of a build
+  from a cache of its own, named by its input `build`. It has Maven download from Google's
+  [mirror of Maven Central](https://storage-download.googleapis.com/maven-central/index.html) first, and from Central
+  only what the mirror doesn't have yet, and retry a rate-limited download for about 3 minutes rather than 30 seconds.
+  Its `settings.xml` also has the credentials of the repositories in GitHub Packages that the poms name, from the
+  environment variables `GITHUB_ACTOR` and `GITHUB_TOKEN`: of `github`, as setup-java's has, or of those its input
+  `servers` names.
+- [save-maven-repository](.github/actions/save-maven-repository/action.yml) saves that cache after the build, only
+  when it succeeded on the default branch and the poms changed. A cache is never overwritten, and a pull request can
+  restore only the caches of its own branch and of the default branch.
+
+```yaml
+- uses: the-backend-project/agents/.github/actions/set-up-maven@main
+  with:
+    build: verify
+- run: mvn -B verify -Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=true
+- uses: the-backend-project/agents/.github/actions/save-maven-repository@main
+```
+
+A job that saves a cache needs a `build` of its own, such as the database of a job of a matrix. A job that needs no
+more than another resolves, such as one that packages the jars for a native image, restores the other's cache by its
+name and doesn't save one. A mirror is as safe as Central for these builds, as they check every artifact against the
+SHA-256 checksums the repository records in `.mvn/checksums`. setup-java's own `cache: maven` isn't used: every job of
+a workflow saves it under the same key, in pull requests too, and the first to finish wins, also one that stopped before
+Maven resolved everything, so every build downloads what that cache lacks until a pom changes.
+
+The workflow [Check the Maven actions](.github/workflows/check-maven-actions.yml) tries the actions on a pull request
+that changes them. Once they are on `main`, every repository's next build uses them.
 
 ## Repository settings and rulesets
 
