@@ -1,0 +1,63 @@
+# Checks the actions set-up-maven and save-maven-repository, which the other repositories of the organization use from
+# main, on a pull request that changes them: that Maven resolves from Google's mirror of Maven Central, with Central
+# still there for what the mirror lacks, retries a rate-limited download longer, and has the credentials of the
+# repositories in GitHub Packages.
+name: Check the Maven actions
+
+on:
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - '.github/actions/set-up-maven/**'
+      - '.github/actions/save-maven-repository/**'
+      - '.github/workflows/check-maven-actions.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Maven
+        id: maven
+        uses: ./.github/actions/set-up-maven
+        with:
+          build: check-maven-actions
+          servers: github github-other
+      # A project of its own, as this repository has none, that resolves a dependency and a plugin
+      - name: Resolve a dependency and a plugin
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir project && cd project
+          cat > pom.xml <<'POM'
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>check</groupId>
+            <artifactId>check</artifactId>
+            <version>1</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>2.0.17</version>
+              </dependency>
+            </dependencies>
+          </project>
+          POM
+          echo "MAVEN_ARGS: $MAVEN_ARGS"
+          grep -q -- '-Daether.connector.http.retryHandler.count=8' <<< "$MAVEN_ARGS"
+          mvn -B dependency:resolve help:effective-settings | tee "$RUNNER_TEMP/maven.log"
+          # setup-java's -ntp leaves the downloads out of the log, but the local repository records where each came from
+          grep -q '^slf4j-api-2.0.17.jar>google-maven-central=$' ~/.m2/repository/org/slf4j/slf4j-api/2.0.17/_remote.repositories
+          grep -q '<id>github</id>' "$RUNNER_TEMP/maven.log"
+          grep -q '<id>github-other</id>' "$RUNNER_TEMP/maven.log"
+          mvn -B help:effective-pom -Doutput="$RUNNER_TEMP/pom.xml"
+          # The mirror before Central, which is still there
+          grep -oE '<id>(google-maven-central|central)</id>' "$RUNNER_TEMP/pom.xml" | head -2 | tr '\n' ' ' \
+            | grep -q '^<id>google-maven-central</id> <id>central</id> $'
+      # Skipped in a pull request, which can't save a cache the others could use
+      - name: Save the Maven repository
+        uses: ./.github/actions/save-maven-repository

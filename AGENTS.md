@@ -17,6 +17,8 @@ in the agent's user-level instructions or memory.
   user that these need to be approved.
 - Keep what only one repository needs out of the shared part and the skills, or let a skill skip it where the
   repository doesn't have it, as `/fix` does.
+- The actions in [.github/actions](.github/actions) are used from `main` by the workflows of the other repositories, so
+  a change to them takes effect there once it is merged (see [Maven in CI](README.md#maven-in-ci)).
 - Keep the [README](README.md) in line with a change to a kit, a skill or the conventions, in the same pull request.
 - A kit has to work in the sandboxes of both agents: Claude Code's image is Debian, and Vibe's is Ubuntu. A change to a
   kit can only be tried with `sbx` on the host, so ask the user to try it, with the commands to do so.

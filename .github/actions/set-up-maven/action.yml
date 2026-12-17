@@ -1,0 +1,113 @@
+# Sets up Java and Maven for a build of a repository of the organization, which keeps the Maven repository it needs in a
+# cache of its own. Maven Central rate-limits the runners of GitHub, whose IP addresses many other projects share, and
+# answers HTTP 429 (Too Many Requests), which fails the build. So a build should find what it needs in its cache, and
+# download from Central only what changed since its cache was saved, and that from a mirror where it can.
+#
+# Use it in place of actions/setup-java, and save-maven-repository after the build (see "Maven in CI" in the README):
+#
+#   - uses: the-backend-project/agents/.github/actions/set-up-maven@main
+#   - run: mvn -B verify
+#   - uses: the-backend-project/agents/.github/actions/save-maven-repository@main
+#
+# A job that only needs part of what another build resolves, such as one that packages the jars for an image, restores
+# that build's cache, by its name, and doesn't save one.
+name: Set up Maven
+description: Sets up Java, restores the Maven repository of a build and has Maven download from a mirror of Central
+
+inputs:
+  build:
+    description: >-
+      The name of the build whose Maven repository is restored, and saved by save-maven-repository. Each job that
+      saves one needs a name of its own, such as the database of a job of a matrix.
+    default: verify
+  java-version:
+    description: The version of Java
+    default: '25'
+  servers:
+    description: >-
+      The ids of the repositories in GitHub Packages that the poms name, separated by spaces, which get the credentials
+      in the environment variables GITHUB_ACTOR and GITHUB_TOKEN
+    default: github
+
+outputs:
+  cache-hit:
+    description: Whether a cache of the poms as they are was restored, rather than none or an older one
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # setup-java's own cache of Maven is left out: every job of a workflow saves it under the same key, also in a pull
+    # request, and the first to finish wins, also a job that stopped before Maven resolved everything. As a cache is
+    # never overwritten, every build then downloads what that one lacked, until a pom changes.
+    - uses: actions/setup-java@v6
+      with:
+        java-version: ${{ inputs.java-version }}
+        distribution: temurin
+    # When a pom changed, the latest cache of the build is restored, and Maven downloads only what changed
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.m2/repository
+        key: maven-build-${{ inputs.build }}-${{ hashFiles('**/pom.xml') }}
+        restore-keys: maven-build-${{ inputs.build }}-
+    # Replaces the settings.xml that setup-java wrote, with the same credentials for the repositories in GitHub Packages,
+    # from the environment variables GITHUB_ACTOR and GITHUB_TOKEN, which Maven reads when it runs.
+    #
+    # Maven downloads from Google's mirror of Maven Central first, which has no such limit, and from Central what the
+    # mirror doesn't have yet, such as a release of the last hours. Neither is trusted more than the other: the builds
+    # check every artifact against the SHA-256 checksums each repository records in .mvn/checksums.
+    #
+    # Maven retries a download that Central rate-limits 8 times rather than 3, waiting 5 seconds longer each time, or as
+    # long as Retry-After says, so about 3 minutes in all rather than 30 seconds. These are the names of Maven Resolver 1,
+    # which Maven 3.9 has. Maven 4 calls them aether.transport.http.retryHandler.*.
+    - shell: bash
+      env:
+        CACHE_KEY: ${{ steps.restore.outputs.cache-primary-key }}
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        SERVERS: ${{ inputs.servers }}
+      run: |
+        mkdir -p ~/.m2
+        {
+          echo '<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">'
+          echo '  <servers>'
+          for id in $SERVERS; do
+            echo "    <server>"
+            echo "      <id>$id</id>"
+            echo '      <username>${env.GITHUB_ACTOR}</username>'
+            echo '      <password>${env.GITHUB_TOKEN}</password>'
+            echo "    </server>"
+          done
+          echo '  </servers>'
+          cat <<'EOF'
+          <profiles>
+            <profile>
+              <id>google-maven-central</id>
+              <repositories>
+                <repository>
+                  <id>google-maven-central</id>
+                  <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                  <snapshots><enabled>false</enabled></snapshots>
+                </repository>
+              </repositories>
+              <pluginRepositories>
+                <pluginRepository>
+                  <id>google-maven-central</id>
+                  <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                  <snapshots><enabled>false</enabled></snapshots>
+                </pluginRepository>
+              </pluginRepositories>
+            </profile>
+          </profiles>
+          <activeProfiles>
+            <activeProfile>google-maven-central</activeProfile>
+          </activeProfiles>
+        </settings>
+        EOF
+        } > ~/.m2/settings.xml
+        {
+          echo "MAVEN_ARGS=${MAVEN_ARGS:+$MAVEN_ARGS }-Daether.connector.http.retryHandler.count=8"
+          # For save-maven-repository
+          echo "MAVEN_REPOSITORY_CACHE_KEY=$CACHE_KEY"
+          echo "MAVEN_REPOSITORY_CACHE_HIT=$CACHE_HIT"
+        } >> "$GITHUB_ENV"
