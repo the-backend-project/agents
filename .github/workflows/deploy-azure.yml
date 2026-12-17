@@ -1,0 +1,176 @@
+# Deploys a stack of a Pulumi program written in Java, such as one using the FunctionsApp component of deploy-azure, to
+# Azure, from a workflow of another repository of the organization (see "Deploying to Azure" in the README):
+#
+#   jobs:
+#     deploy:
+#       uses: the-backend-project/agents/.github/workflows/deploy-azure.yml@main
+#       permissions:
+#         contents: read
+#         id-token: write
+#         packages: read
+#       with:
+#         working-directory: modules/tools/deploy
+#         stack: demo
+#         maven-args: -pl :ncpeh-deploy -am
+#         config: |
+#           apiImage=ghcr.io/the-backend-project/ncpeh-api@sha256:...
+#         check: bin/check-azure.sh "$STACK"
+#
+# It logs in to Azure with OpenID Connect, as the service principal that deploy-azure's bin/bootstrap-github.sh set up
+# for the GitHub environment, whose variables name it, the Pulumi backend in Azure Blob Storage and the key in Key Vault
+# which encrypts the secrets of the stack configuration. The configuration is that of the repository,
+# Pulumi.<stack>.yaml in the working directory, with the settings of the input config on top, which aren't committed.
+name: Deploy to Azure
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: >-
+          The GitHub environment of the deployment, whose variables bin/bootstrap-github.sh of deploy-azure set, and
+          whose protection rules, such as required reviewers, apply
+        type: string
+        default: azure
+      working-directory:
+        description: The directory of the Pulumi program, with its Pulumi.yaml and Pulumi.<stack>.yaml
+        type: string
+        required: true
+      stack:
+        description: The stack to deploy
+        type: string
+        required: true
+      maven-args:
+        description: >-
+          Arguments of mvn package, run from the repository root before Pulumi, which builds the program, e.g.
+          -pl :<artifact id> -am
+        type: string
+        default: ''
+      servers:
+        description: >-
+          The ids of the repositories in GitHub Packages that the poms name, separated by spaces, as for set-up-maven
+        type: string
+        default: github
+      config:
+        description: >-
+          Settings of the stack for this deployment, one key=value on each line, set with pulumi config set --path, e.g.
+          the images of a release pinned by digest. Not for secrets: they are in the stack configuration.
+        type: string
+        default: ''
+      check:
+        description: >-
+          A command run from the repository root after the deployment, with the Azure CLI and Pulumi logged in and the
+          stack in STACK, e.g. a script checking that the apps answer. The deployment fails if it fails.
+        type: string
+        default: ''
+    outputs:
+      outputs:
+        description: The outputs of the stack, as JSON
+        value: ${{ jobs.deploy.outputs.outputs }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    # Migrations wait up to 20 minutes for each app with a database
+    timeout-minutes: 90
+    # One deployment of a stack at a time: a second waits for the first, rather than failing on the lock of the stack
+    concurrency:
+      group: deploy-azure-${{ github.repository }}-${{ inputs.stack }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      # Logs in to Azure with OpenID Connect
+      id-token: write
+      # Reads the libraries in GitHub Packages
+      packages: read
+    outputs:
+      outputs: ${{ steps.up.outputs.outputs }}
+    env:
+      STACK: ${{ inputs.stack }}
+      PULUMI_BACKEND_URL: ${{ vars.PULUMI_BACKEND_URL }}
+      PULUMI_SECRETS_PROVIDER: ${{ vars.PULUMI_SECRETS_PROVIDER }}
+      # The Azure Native provider logs in with OpenID Connect itself, getting new tokens from GitHub as needed, while
+      # the commands of the deployment use the Azure CLI's login
+      ARM_USE_OIDC: 'true'
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # Pulumi needs no account of Pulumi Cloud, and asks nothing
+      PULUMI_SKIP_UPDATE_CHECK: 'true'
+    steps:
+      - name: Check the variables of the environment
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID PULUMI_BACKEND_URL PULUMI_SECRETS_PROVIDER; do
+            if [ -z "$(printenv "VAR_$name")" ]; then
+              echo "::error::The environment ${{ inputs.environment }} has no variable $name. Run bin/bootstrap-github.sh of deploy-azure."
+              missing=true
+            fi
+          done
+          [ -z "$missing" ]
+        env:
+          VAR_AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          VAR_AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          VAR_AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          VAR_PULUMI_BACKEND_URL: ${{ vars.PULUMI_BACKEND_URL }}
+          VAR_PULUMI_SECRETS_PROVIDER: ${{ vars.PULUMI_SECRETS_PROVIDER }}
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Maven
+        uses: the-backend-project/agents/.github/actions/set-up-maven@main
+        with:
+          build: deploy-azure
+          servers: ${{ inputs.servers }}
+      - name: Build the Pulumi program
+        # Not in MAVEN_ARGS, which Maven itself reads. The arguments are split at spaces.
+        run: |
+          # shellcheck disable=SC2086
+          mvn -B package -DskipTests $PACKAGE_ARGS
+        env:
+          PACKAGE_ARGS: ${{ inputs.maven-args }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # The deployment pulls the images it is given, which may be private packages of the repository
+      - name: Log in to ghcr.io
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Pulumi
+        uses: pulumi/actions@v7
+      - name: Select the stack, and set the configuration of this deployment
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          pulumi login "$PULUMI_BACKEND_URL"
+          pulumi stack select --create --secrets-provider "$PULUMI_SECRETS_PROVIDER" "$STACK"
+          printf '%s\n' "$CONFIG" | while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            key=${line%%=*}
+            value=${line#*=}
+            pulumi config set --path "$key" "$value"
+            echo "Set $key"
+          done
+        env:
+          CONFIG: ${{ inputs.config }}
+      - name: Deploy
+        id: up
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          pulumi up --yes --skip-preview --stack "$STACK"
+          {
+            echo 'outputs<<EOF'
+            pulumi stack output --json --stack "$STACK"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Deployed $STACK"
+            echo '```json'
+            pulumi stack output --json --stack "$STACK"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the deployment
+        if: inputs.check != ''
+        run: ${{ inputs.check }}
