@@ -744,6 +744,7 @@ jobs:
       servers: github github-transport-kafka github-deploy-azure
       config: |
         apiImage=ghcr.io/the-backend-project/ncpeh-api@sha256:<digest>
+      check: bin/check-azure.sh "$STACK"
 ```
 
 It runs in a GitHub environment, `azure` unless `environment` names another, whose protection rules, such as required
@@ -758,7 +759,9 @@ The workflow builds the program with `mvn package` and `maven-args`, with Maven 
 `pulumi config set --path`, and runs `pulumi up`. The configuration of the stack, `Pulumi.<stack>.yaml` in
 `working-directory`, is committed, its secrets encrypted with the key, so `config` is for what differs between
 deployments, such as images pinned by digest, and never for secrets. The stack's outputs are the workflow's output
-`outputs`, as JSON, and are listed in the summary of the run. One deployment of a stack runs at a time.
+`outputs`, as JSON, and are listed in the summary of the run. Then `check`, if given, runs from the repository root
+with the Azure CLI and Pulumi still logged in, and the stack in `STACK`, so that a script can check that the
+deployment answers, with the outputs and secrets of the stack. One deployment of a stack runs at a time.
 
 ## Repository settings and rulesets
 

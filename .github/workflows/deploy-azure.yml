@@ -14,6 +14,7 @@
 #         maven-args: -pl :ncpeh-deploy -am
 #         config: |
 #           apiImage=ghcr.io/the-backend-project/ncpeh-api@sha256:...
+#         check: bin/check-azure.sh "$STACK"
 #
 # It logs in to Azure with OpenID Connect, as the service principal that deploy-azure's bin/bootstrap-github.sh set up
 # for the GitHub environment, whose variables name it, the Pulumi backend in Azure Blob Storage and the key in Key Vault
@@ -53,6 +54,12 @@ on:
         description: >-
           Settings of the stack for this deployment, one key=value on each line, set with pulumi config set --path, e.g.
           the images of a release pinned by digest. Not for secrets: they are in the stack configuration.
+        type: string
+        default: ''
+      check:
+        description: >-
+          A command run from the repository root after the deployment, with the Azure CLI and Pulumi logged in and the
+          stack in STACK, e.g. a script checking that the apps answer. The deployment fails if it fails.
         type: string
         default: ''
     outputs:
@@ -159,3 +166,6 @@ jobs:
             pulumi stack output --json --stack "$STACK"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the deployment
+        if: inputs.check != ''
+        run: ${{ inputs.check }}
