@@ -14,6 +14,8 @@
 # - CLAUDE.md, with @AGENTS.md, through which Claude Code reads AGENTS.md.
 # - The symbolic link .claude/skills to .agents/skills, through which Claude Code finds the skills.
 # - The workflow .github/workflows/check-shared-files.yml, which runs the check on the repository's pull requests.
+# - In a repository that publishes a library with .github/workflows/maven-deploy.yml, .github/release.yml, which puts
+#   the pull requests labelled breaking first in the notes that GitHub generates for a release.
 #
 # With --check, it also fails where CLAUDE.md or .claude/skills is missing.
 set -euo pipefail
@@ -118,6 +120,20 @@ jobs:
     uses: the-backend-project/agents/.github/workflows/check-shared-files.yml@main
 EOF
   echo "Created $target_workflow"
+fi
+target_release="$target_dir/.github/release.yml"
+if [ -f "$target_dir/.github/workflows/maven-deploy.yml" ] && [ ! -e "$target_release" ] && ! $check; then
+  cat > "$target_release" <<'EOF'
+# Groups the notes that GitHub generates for a release by the labels of the pull requests: the breaking ones first,
+# which a repository that uses the library has to adapt to (see "Releasing" in the README of the-backend-project/agents).
+changelog:
+  categories:
+    - title: Breaking changes
+      labels: [ breaking ]
+    - title: Other changes
+      labels: [ "*" ]
+EOF
+  echo "Created $target_release"
 fi
 
 for skill in "${SKILLS[@]}"; do

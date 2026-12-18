@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Gives a repository of the-backend-project the organization's standard pull request settings and rulesets, or with
-# --check, only compares the repository with the standard and fails where it differs.
+# Gives a repository of the-backend-project the organization's standard pull request settings, rulesets and labels, or
+# with --check, only compares the repository with the standard and fails where it differs.
 #
 #   bin/set-up-repository.sh [--check [--rulesets-only]] <repo>
 #
@@ -11,10 +11,12 @@
 #   updated. The required checks of main-require-status-checks-to-pass are left empty there.
 # - required-checks.json: the checks each repository requires, put into main-require-status-checks-to-pass. A
 #   repository that isn't listed there isn't set up.
+# - labels.json: the labels every repository has, such as breaking, which the skill /fix puts on a pull request and the
+#   workflow release.yml reads. Labels of the repository that aren't in the standard are left as they are.
 #
-# Setting up needs admin rights on the repository. Checking the rulesets needs only read access, but GitHub shows the
-# pull request settings only to a token that can push to the repository, so --rulesets-only leaves them out, as the
-# workflow Check the repositories does. The bypass list of a ruleset is only shown to admins, so neither sets nor
+# Setting up needs admin rights on the repository. Checking the rulesets and labels needs only read access, but GitHub
+# shows the pull request settings only to a token that can push to the repository, so --rulesets-only leaves them out,
+# as the workflow Check the repositories does. The bypass list of a ruleset is only shown to admins, so neither sets nor
 # compares it: an existing ruleset keeps its own.
 #
 # With --check, the differences are printed as a Markdown list, for the issue that the workflow Check the repositories
@@ -125,6 +127,20 @@ if $check; then
       differs=true
     fi
   done <<< "$existing"
+
+  labels=$(gh label list --repo "$OWNER/$repo" --limit 1000 --json name,color,description)
+  while IFS=$'\t' read -r name want; do
+    have=$(jq -c --arg name "$name" '.[] | select(.name == $name) | {color: (.color | ascii_downcase), description}' \
+      <<< "$labels")
+    if [ -z "$have" ]; then
+      echo "- \`$repo\` has no label \`$name\`."
+      differs=true
+    elif [ "$have" != "$want" ]; then
+      echo "- \`$repo\`: the label \`$name\` is \`$have\`, the standard is \`$want\`."
+      differs=true
+    fi
+  done < <(jq -r '.[] | [.name, ({color: (.color | ascii_downcase), description} | tojson)] | @tsv' \
+    "$standard/labels.json")
   if $differs; then exit 1; fi
   exit 0
 fi
@@ -148,4 +164,8 @@ for file in "$standard"/rulesets/*.json; do
     echo "Updated the ruleset $name"
   fi
 done
+while IFS=$'\t' read -r name color description; do
+  gh label create "$name" --repo "$OWNER/$repo" --color "$color" --description "$description" --force > /dev/null
+  echo "Set the label $name"
+done < <(jq -r '.[] | [.name, .color, .description] | @tsv' "$standard/labels.json")
 "$0" --check "$repo"

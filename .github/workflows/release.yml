@@ -1,0 +1,112 @@
+# Releases the library of a repository of the organization that publishes to GitHub Packages with its workflow
+# maven-deploy.yml, from a workflow of that repository, by hand or on a schedule (see "Releasing" in the README):
+#
+#   name: Release
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         version:
+#           description: The version to release, such as 0.7.0, or empty for the one the pull requests call for
+#           default: ''
+#         dry-run:
+#           description: Only show what would be released
+#           type: boolean
+#           default: false
+#     schedule:
+#       - cron: '0 6 * * 1'
+#
+#   jobs:
+#     release:
+#       uses: the-backend-project/agents/.github/workflows/release.yml@main
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#         checks: read
+#         statuses: read
+#         actions: read
+#       with:
+#         version: ${{ inputs.version }}
+#         dry-run: ${{ inputs.dry-run || false }}
+#       secrets: inherit
+#
+# It releases the last commit of main, if a pull request other than a sync of the shared files was merged since the last
+# release and the commit's build passed, with a version that the label breaking of the pull requests decides. Then it
+# waits for maven-deploy.yml to publish the package, and opens issues in the repositories that use it. bin/release.py
+# does all of it, and describes it.
+#
+# A release created with the job's token doesn't start maven-deploy.yml, and the job's token can't write issues in
+# other repositories, so the release and the issues are made with a token of the organization's GitHub App, whose
+# client id is in the variable SYNC_APP_CLIENT_ID and whose private key is in the secret SYNC_APP_PRIVATE_KEY, of the
+# organization or of the calling repository.
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version to release, or empty for the one the pull requests since the last release call for
+        type: string
+        default: ''
+      dry-run:
+        description: Create nothing, only show what would be released and the issues that would be opened
+        type: boolean
+        default: false
+    secrets:
+      SYNC_APP_PRIVATE_KEY:
+        required: true
+    outputs:
+      version:
+        description: The version released, or empty if there was nothing to release
+        value: ${{ jobs.release.outputs.version }}
+      release-url:
+        description: The URL of the release, or empty
+        value: ${{ jobs.release.outputs.release-url }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Waits for the runs on the commit and for the deploy, each up to 90 minutes
+    timeout-minutes: 200
+    # One release of a repository at a time, so that two don't take the same version
+    concurrency:
+      group: release-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      release-url: ${{ steps.release.outputs.release-url }}
+    steps:
+      # The script of the same version as this workflow is not known to the job, so it is that of main, as the callers
+      # use this workflow from main
+      - name: Checkout the-backend-project/agents
+        uses: actions/checkout@v7
+        with:
+          repository: the-backend-project/agents
+          ref: main
+          path: agents
+      - name: Create a token of the GitHub App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: write
+          permission-issues: write
+          permission-organization-projects: write
+      - name: Release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WRITE_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN_OPTION: ${{ inputs.dry-run && '--dry-run' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # Empty or one option
+          python3 -I agents/bin/release.py --version "$VERSION" $DRY_RUN_OPTION "${GITHUB_REPOSITORY#*/}"

@@ -13,11 +13,13 @@ This repository holds what the agents need in every repository of the organizati
   [base](docker-sbx/base), which every sandbox has, [github-packages](docker-sbx/github-packages), for the
   repositories that build on the backend's libraries, and [vibe-acp](docker-sbx/vibe-acp),
   [intellij-mcp](docker-sbx/intellij-mcp) and [web](docker-sbx/web), which you add when you want them.
-- The [settings and rulesets](#repository-settings-and-rulesets) that every repository of the organization has, in
-  [repositories](repositories), with the script that sets a repository up and the workflow that checks them all.
+- The [settings, rulesets and labels](#repository-settings-and-rulesets) that every repository of the organization
+  has, in [repositories](repositories), with the script that sets a repository up and the workflow that checks them
+  all.
 - The [actions that set up Maven](#maven-in-ci) in the workflows of the repositories that build with it.
 - The [workflow that deploys to Azure](#deploying-to-azure) a Pulumi program of a repository, such as one using
   [deploy-azure](https://github.com/the-backend-project/deploy-azure).
+- The [workflow that releases](#releasing) the library of a repository, on a schedule or by hand.
 
 What only one repository needs stays in that repository: how to build and test it in its `AGENTS.md`, its own skills,
 and a kit with its toolchain, such as `backend`'s Java kit, described in
@@ -61,7 +63,11 @@ number, `N` or `#N`, means an issue of the worktree's repository, as GitHub read
    before starting the work; a trivial fix goes ahead right away.
 4. Makes the change and runs the tests of the affected modules, checks it against the repository's architecture rules,
    where it has some, asking you first if it can't keep to them, and updates the documentation to match.
-5. Merges or rebases what has landed on main, pushes the branch and opens a pull request that closes the issue.
+5. Merges or rebases what has landed on main, pushes the branch and opens a pull request that closes the issue. In a
+   repository that publishes a library, it decides whether the change is breaking, that is whether a repository that
+   uses the library has to change to take it. If it is, it labels the pull request `breaking` and adds a section
+   `## How to adapt` to its description, which the [release](#releasing) relies on. A reviewer can still change the
+   label before merging.
 
 The agent tells you the worktree's path when it presents its plan and again with the pull request, so you can open
 it in your editor; `git worktree list` lists them all. The worktree stays in place for review changes. Remove it once
@@ -72,40 +78,100 @@ agents, `.claude/settings.json` and `.vibe/config.toml`, allow these without ask
 for any command that uses shell variables or command substitution (`$(...)`), which is why the skill passes values
 between commands literally.
 
-## The `/release` skill
+## Releasing
 
-The skill [`/release`](.agents/skills/release) releases the library of a repository that publishes to GitHub Packages,
-such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/release` to have it propose a version,
-in a checkout of the repository, which it leaves as it is. It needs write access to the repository. The poms on `main`
-keep the version `0-SNAPSHOT`, and a release takes its version from its tag only, so there is no version to raise on
-`main` afterwards. The agent then:
+A repository that publishes a library to GitHub Packages, such as `backend`, `transport-kafka` and `deploy-azure`,
+releases it with the reusable workflow [release.yml](.github/workflows/release.yml), in batches rather than one release
+per pull request: on a schedule, by hand from the Actions tab, or with [`/release`](#the-release-skill). The poms on
+`main` keep the version `0-SNAPSHOT`, and a release takes its version from its tag only, so there is no version to raise
+on `main` afterwards. The repository calls the workflow from a workflow of its own, `.github/workflows/release.yml`:
 
-1. Checks that the repository has a `pom.xml` and the
-   workflow `maven-deploy.yml`, which this repository hasn't, and that Maven can read the project, which needs
-   [GitHub Packages](#reading-from-github-packages) where the parent pom comes from there. It stops where one of these
-   fails. Then it checks that what is to be released is merged, that the required checks of the pull request that made
-   the last commit of `main` passed, and that no run on that commit failed.
-2. Works out the version the pull requests since the last release call for: while below 1.0.0, the next minor version
-   if one of them breaks something another repository relies on, and the next patch version otherwise. It proposes
-   that version if you gave none, and warns you if you gave a lower one. It names the breaking changes it found, and
-   asks you.
-3. Shows you the tag, the commit and the release notes that GitHub generates from the pull requests, and waits for you
-   to confirm. Then it creates the release on that commit, which starts the repository's workflow `maven-deploy.yml`
-   that publishes the library. A published version can't be replaced, which is why it waits for you here.
-4. Waits for the workflow, and stops and tells you why if it fails.
-5. Finds the repositories of the organization that depend on what changed, as a Maven dependency, by the conventions
-   they rely on, such as those of `backend`'s
-   [Deploying the applications](https://the-backend-project.github.io/backend/deployment/), or in their documentation.
-   In each it opens an issue, or comments on an open one that covers it, saying what changed and how to adapt, and adds
-   new issues to the board as Todo.
+```yaml
+name: Release
 
-In a [sandbox](#what-the-agents-can-do-in-the-sandbox), where neither agent asks before it runs a command, the skill's
-own stop before creating the release is all that guards it, so read what it shows you there before you confirm.
-Outside a sandbox, the agent also asks for your approval of `gh release create`, which this repository's
-`.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking. It asks for many
-other commands of the skill too, such as `gh api`, which can change things as well as read them, `git merge-base`,
-`git rev-list`, `gh issue create` and `gh issue comment`, so read what each prompt is for rather than approving them
-all. The settings allow `gh release view`, `gh release list` and `gh run watch`. They aren't shared files: give each repository that releases the same entries in its own settings, or the agent asks for those too.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, such as 0.7.0, or empty for the one the pull requests call for
+        default: ''
+      dry-run:
+        description: Only show what would be released
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 6 * * 1'
+
+jobs:
+  release:
+    uses: the-backend-project/agents/.github/workflows/release.yml@main
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    with:
+      version: ${{ inputs.version }}
+      dry-run: ${{ inputs.dry-run || false }}
+    secrets: inherit
+```
+
+The workflow runs [bin/release.py](bin/release.py), which you can also run yourself with `--dry-run` to see what a
+release would do. It:
+
+1. Stops, releasing nothing, if no pull request was merged into `main` since the last release, the highest version
+   among the releases. Pull requests of the [sync of the shared files](#shared-conventions-and-skills) don't count. So
+   a scheduled run makes a release only when there is something to release.
+2. Checks that the required checks of the pull request that made the last commit of `main` passed, and that no run on
+   that commit failed, waiting for those still going.
+3. Chooses the version from the label `breaking`, which [`/fix`](#the-fix-skill) or a reviewer puts on a pull request
+   that a repository using the library has to adapt to. Below 1.0.0 that is the next minor version if one of the pull
+   requests since the last release has the label, and the next patch version otherwise. From 1.0.0 it is the next major
+   or the next minor version, and with no release yet `0.1.0`. The input `version` overrides it.
+4. Creates the release on that commit, with the notes GitHub generates from the last release. The repository's
+   `.github/release.yml`, which `bin/sync-shared-files.sh` adds to a repository with `maven-deploy.yml`, lists the
+   breaking pull requests first.
+5. Waits for the repository's own `maven-deploy.yml`, which the release starts, to publish the package. It stops there
+   if publishing fails.
+6. Opens an issue in each repository of the organization whose poms use what the release publishes, as parent,
+   dependency or plugin, or comments on the one it opened for an earlier release if that is still open. The issue says
+   where the repository pins the version, such as `backend.version`, and for a release with breaking pull requests
+   quotes their sections `## How to adapt`. It adds new issues to the board as Todo. It can't see a repository that
+   relies on the library's conventions without a Maven dependency, such as deploy-azure on `backend`'s
+   [Deploying the applications](https://the-backend-project.github.io/backend/deployment/).
+
+A release created with the job's own token wouldn't start `maven-deploy.yml`, and that token can't write issues in the
+other repositories. So the release and the issues are made with a token of the
+[GitHub App of the sync](#the-github-app-of-the-sync), which needs the permissions Issues and Organization projects for
+it, and whose client id and private key the calling repository needs as the variable `SYNC_APP_CLIENT_ID` and the
+secret `SYNC_APP_PRIVATE_KEY`, best set once for the organization. One release of a repository runs at a time.
+An owner of the organization sets them, with a private key generated for the purpose in the App's settings, and the
+repositories that release named:
+
+```shell
+repos=backend,transport-kafka,deploy-azure
+gh variable set SYNC_APP_CLIENT_ID --org the-backend-project --visibility selected --repos "$repos" --body <client-id>
+gh secret set SYNC_APP_PRIVATE_KEY --org the-backend-project --visibility selected --repos "$repos" < <private-key.pem>
+```
+
+### The `/release` skill
+
+The skill [`/release`](.agents/skills/release) starts the workflow of the repository it runs in: run `/release V`, or
+`/release` to take the version the pull requests call for. It needs write access to the repository. The agent then:
+
+1. Checks that the repository has the workflow, and that the pull requests or issues you named are merged.
+2. Starts a dry run, which creates nothing, and waits for it.
+3. Shows you the version, the commit, the breaking pull requests, the notes and the issues it would open, and waits for
+   you to confirm. A published version can't be replaced, which is why it waits for you here. Then it starts the
+   workflow with that version, and waits for the release and the package.
+4. Reports the release, the package and the issues, or why the run failed.
+
+Outside a sandbox, the agent asks for your approval of `gh workflow run`, which this repository's
+`.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking, as it starts the
+release as well as the dry run. Read what each prompt is for rather than approving them all. In a
+[sandbox](#what-the-agents-can-do-in-the-sandbox), where neither agent asks before it runs a command, the skill's own
+stop after the dry run is all that guards it.
 
 ## Shared conventions and skills
 
@@ -170,15 +236,20 @@ the conventions with the code they apply to, so that a pull request changes both
 ### The GitHub App of the sync
 
 The job's own token, `GITHUB_TOKEN`, can't push to other repositories, and the checks of a pull request it opens don't
-start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, which isn't tied
+start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, as does the
+workflow that [releases](#releasing), which isn't tied
 to a person and expires after an hour. An owner of the organization sets it up once, on their own computer, since two
 of the steps are in the browser. GitHub has no command that creates an App, so the first step goes through its
 [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest): a page
 that posts the App's settings to GitHub, where you confirm them.
 
 1. Create the App. The manifest gives it no webhook, keeps it private to the organization, and gives it the repository
-   permissions Contents and Pull requests, both Read and write. It needs no other permission: the workflow syncs only
-   repositories that have `check-shared-files.yml` already, and so doesn't change their workflows.
+   permissions Contents, Pull requests and Issues, and the organization permission Projects, all Read and write.
+   Contents lets the sync push and the release workflow create releases, and Issues and Projects let that workflow
+   open issues in the repositories that use a library and add them to the board. It needs no other permission: the
+   workflow syncs only repositories that have `check-shared-files.yml` already, and so doesn't change their workflows.
+   For an App created before the release workflow, add Issues and Projects in its settings, under Permissions and
+   events, and accept the new permissions for its installation.
 
     ```shell
     cat > /tmp/sync-app.html <<'EOF'
@@ -189,7 +260,7 @@ that posts the App's settings to GitHub, where you confirm them.
       "hook_attributes": {"url": "https://github.com/the-backend-project/agents", "active": false},
       "redirect_url": "https://github.com/the-backend-project/agents",
       "public": false,
-      "default_permissions": {"contents": "write", "pull_requests": "write"},
+      "default_permissions": {"contents": "write", "pull_requests": "write", "issues": "write", "organization_projects": "write"},
       "default_events": []
     }'>
     </form>
@@ -320,7 +391,7 @@ How much an agent can do in a repository depends on what the repository has:
 - [`/fix`](#the-fix-skill) works in a repository that has the skill and belongs to the organization, whose board it
   uses. It skips the steps for what the repository doesn't have, such as architecture rules, a documentation site or an
   issue for dependency updates. [`/release`](#the-release-skill) works in a repository of the organization that has the
-  skill and publishes a library with `maven-deploy.yml`, and stops in one that doesn't.
+  skill and [releases](#releasing) with the workflow `release.yml`, and stops in one that doesn't.
 
 ## Sandboxing
 
@@ -765,8 +836,8 @@ deployment answers, with the outputs and secrets of the stack. One deployment of
 
 ## Repository settings and rulesets
 
-Every repository of the organization that isn't archived has the same pull request settings and rulesets, kept in
-[repositories](repositories):
+Every repository of the organization that isn't archived has the same pull request settings, rulesets and labels,
+kept in [repositories](repositories):
 
 - [settings.json](repositories/settings.json): only squash merging, with the pull request's title as the commit's title
   and a blank body, and auto-merge, deleting head branches and updating branches turned on.
@@ -777,6 +848,9 @@ Every repository of the organization that isn't archived has the same pull reque
   a job of a reusable workflow. A job of a matrix reports one check per combination, such as `build (mssql)`, and when
   it is skipped a single `build` instead, so a matrix job can only be required through a job that needs it. A skipped
   job, such as one that only runs when its files changed, counts as passed.
+- [labels.json](repositories/labels.json): the labels the workflows rely on, such as `breaking`, which
+  [`/fix`](#the-fix-skill) puts on a pull request that a repository using the library has to adapt to, and the
+  [release](#releasing) chooses its version by. Other labels of a repository are left as they are.
 
 An owner of the organization sets a repository up, or brings it back to the standard, with
 [bin/set-up-repository.sh](bin/set-up-repository.sh), which needs the repository in `required-checks.json`:
@@ -785,19 +859,18 @@ An owner of the organization sets a repository up, or brings it back to the stan
 bin/set-up-repository.sh <repo>
 ```
 
-It sets the pull request settings, and creates each ruleset, or updates the one of the same name, with the
-repository's checks. It leaves the bypass list of an existing ruleset as it is, which only admins can see. With
-`--check` it changes nothing and lists where the repository differs. GitHub shows the pull request settings only to an
-account that can push to the repository, so `--check --rulesets-only` compares only the rulesets, which needs only
-read access.
+It sets the pull request settings, creates each ruleset, or updates the one of the same name, with the repository's
+checks, and creates or updates each label. It leaves the bypass list of an existing ruleset as it is, which only admins
+can see. With `--check` it changes nothing and lists where the repository differs. GitHub shows the pull request
+settings only to an account that can push to the repository, so `--check --rulesets-only` compares only the rulesets and
+labels, which needs only read access.
 
-The workflow [Check the repositories](.github/workflows/check-repositories.yml) runs `--check --rulesets-only` every
-day on each repository that isn't archived, and keeps an issue labelled `repository-settings` that lists the
-differences, such as a ruleset changed by hand or a new repository not yet set up. Its token can't read the pull
-request settings of the other repositories, so to check those, an owner runs `--check` with their own login.
-A token that could read them would also have to be able to push to every repository, which a daily check that only
-reads shouldn't hold. To change the standard, change the files in a pull request,
-then set up every repository again.
+The workflow [Check the repositories](.github/workflows/check-repositories.yml) runs `--check --rulesets-only` every day
+on each repository that isn't archived, and keeps an issue labelled `repository-settings` that lists the differences,
+such as a ruleset changed by hand, a missing label or a new repository not yet set up. Its token can't read the pull
+request settings of the other repositories, so to check those, an owner runs `--check` with their own login. A token
+that could read them would also have to be able to push to every repository, which a daily check that only reads
+shouldn't hold. To change the standard, change the files in a pull request, then set up every repository again.
 
 ## Letting the sandbox reach the web
 
