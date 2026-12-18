@@ -117,7 +117,9 @@ sync() {
   else
     gh pr edit "$number" --repo "$ORG/$repo" --body-file "$work_dir/$repo.md"
   fi
-  if ! gh pr merge "$BRANCH" --repo "$ORG/$repo" --auto --squash; then
+  # Without a body of its own, GitHub's squash commit gets a Co-authored-by trailer naming the app itself
+  if ! gh pr merge "$BRANCH" --repo "$ORG/$repo" --auto --squash \
+    --body "Copied from $ORG/agents@$(git -C "$source_dir" rev-parse --short HEAD)."; then
     echo "::warning::$repo: auto-merge could not be turned on for the pull request from $BRANCH"
   fi
   echo "::endgroup::"
