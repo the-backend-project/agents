@@ -23,10 +23,11 @@ With --dry-run it does the checks and prints the release and the issues it would
 wait for runs.
 
 It runs gh with the token in GH_TOKEN for what it reads of the repository, and in WRITE_TOKEN, where set, for the rest:
-creating the release, and reading and writing the other repositories and the board. The workflow passes the job's token
-and a token of the organization's GitHub App, as a release created with the job's token wouldn't start maven-deploy.yml.
-Run by hand, both are your own gh login. GITHUB_WORKFLOW, which Actions sets, names the workflow whose runs on the
-commit are not waited for, since this is one of them.
+creating the release, generating the notes of a dry run, which takes write access too, and reading and writing the other
+repositories and the board. The workflow passes the job's token and a token of the organization's GitHub App, as a
+release created with the job's token wouldn't start maven-deploy.yml. Run by hand, both are your own gh login.
+GITHUB_WORKFLOW, which Actions sets, names the workflow whose runs on the commit are not waited for, since this is one
+of them.
 
 The report is printed, and added to GITHUB_STEP_SUMMARY and GITHUB_OUTPUT (version, release-url) where those are set.
 """
@@ -450,7 +451,7 @@ def release(repo, version_input, dry_run):
     if dry_run:
         notes = gh('api', f'repos/{ORG}/{repo}/releases/generate-notes', '-f', f'tag_name={version}', '-f',
                    f'target_commitish={sha}', *(['-f', f'previous_tag_name={last_tag}'] if last_tag else []),
-                   '--jq', '.body').stdout
+                   '--jq', '.body', write=True).stdout
         log(f'\nWould create the release {version} on {sha}, with these notes:\n\n{notes}')
         release_url = f'https://github.com/{ORG}/{repo}/releases/tag/{version}'
         deploy_url = None
