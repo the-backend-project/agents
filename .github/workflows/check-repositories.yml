@@ -1,6 +1,6 @@
-# Compares every repository of the organization that isn't archived with the standard rulesets in repositories/, and
-# keeps an issue labelled repository-settings that lists where they differ (see "Repository settings and rulesets" in
-# the README). The organization's plan doesn't enforce organization rulesets, so each repository has its own, set up by
+# Compares every repository of the organization that isn't archived with the standard rulesets and labels in
+# repositories/, and keeps an issue labelled repository-settings that lists where they differ (see "Repository settings
+# and rulesets" in the README). The organization's plan doesn't enforce organization rulesets, so each repository has its own, set up by
 # bin/set-up-repository.sh, and this notices when one is changed or a new repository isn't set up. The pull request
 # settings are left out: GitHub shows them only to a token that can push to the repository, which the job's token can't
 # for the other repositories.
@@ -14,7 +14,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Reading the rulesets of the organization's public repositories needs no more than the job's token
+    # Reading the rulesets and labels of the organization's public repositories needs no more than the job's token
     permissions:
       contents: read
       issues: write
@@ -42,11 +42,11 @@ jobs:
           README: https://github.com/${{ github.repository }}#repository-settings-and-rulesets
         run: |
           if [ ! -s "$RUNNER_TEMP/differences.md" ]; then
-            echo "Every repository has the standard rulesets"
+            echo "Every repository has the standard rulesets and labels"
             exit 0
           fi
           {
-            echo "These repositories differ from the [standard rulesets]($STANDARD):"
+            echo "These repositories differ from the [standard rulesets and labels]($STANDARD):"
             echo
             cat "$RUNNER_TEMP/differences.md"
             echo

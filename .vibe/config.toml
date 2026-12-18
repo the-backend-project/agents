@@ -34,6 +34,7 @@ allowlist = [
   "gh run watch",
   "gh release view",
   "gh release list",
+  "gh workflow view",
   "gh repo view",
   "gh project view",
   "gh project field-list",
@@ -48,6 +49,7 @@ allowlist = [
   "gh project item-add",
   "gh project item-edit",
   "gh pr create",
+  "gh pr edit",
 ]
 
 # Commands that are refused. This list replaces Vibe's default list, so the first two lines repeat the defaults.
