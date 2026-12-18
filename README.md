@@ -336,7 +336,10 @@ and further kits can be added to it. Both agents run the same way here, with the
 - [docker-sbx/base](docker-sbx/base), in every sandbox, allows GitHub, which `git`, `gh` and the skills need,
   and, while the sandbox is installed, the package sources of the agents' images, for the install hooks of the other
   kits. It makes auto mode Claude Code's default, see
-  [What the agents can do in the sandbox](#what-the-agents-can-do-in-the-sandbox).
+  [What the agents can do in the sandbox](#what-the-agents-can-do-in-the-sandbox). It also keeps Claude Code from
+  adding a `Co-Authored-By` trailer to commit messages, and git from committing before its user is set (see
+  [Setting up the sandboxes](#setting-up-the-sandboxes)), as either would put a `Co-authored-by` trailer in
+  the commit on `main` when the pull request is squash-merged.
 - The kit of each repository whose code the agent builds and tests, with its toolchain and the hosts it needs, such as
   `backend`'s Java kit, with the JDK, Maven, and the hosts its build needs, such as the registries of the images of its
   test databases, which run in the sandbox's own Docker.
@@ -499,8 +502,10 @@ in the sandbox.
 sbx secret set mistral --sandbox backend-vibe
 ```
 
-The commits are made as the user git is configured with in the sandbox, which starts out without one. Set the agent's
-account once, in each sandbox, here Claude Code's:
+The commits are made as the user git is configured with in the sandbox, which starts out without one. The base kit
+makes git refuse to commit until it is set, rather than make up an author, such as `agent@<hostname>`, which GitHub would
+name in a `Co-authored-by` trailer when the pull request is squash-merged. Set the agent's account once, in each
+sandbox, here Claude Code's:
 
 ```shell
 sbx exec backend-claude git config --global user.name <account>

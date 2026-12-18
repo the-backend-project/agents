@@ -4,7 +4,8 @@ kind: mixin
 displayName: The Backend Project
 description: >-
   What the agents need in a sandbox for every repository of the-backend-project: GitHub, the package sources that the
-  install hooks of the other kits use, and auto mode as Claude Code's default
+  install hooks of the other kits use, auto mode as Claude Code's default, and commits only as the agent's account,
+  without Co-Authored-By trailers
 
 capabilities:
   - type: com.docker.sandbox/network-policy@1
@@ -37,13 +38,21 @@ capabilities:
         # claude -p --permission-mode bypassPermissions, keeps that mode, and so does a resumed one. jq writes to a new
         # file, which is copied over the settings rather than moved, to keep the file's mode, so a failed jq leaves the
         # settings as they were. Vibe's image has no Claude Code, and the hook does nothing there.
+        #
+        # The same hook sets attribution.commit to "", so that Claude Code doesn't add its Co-Authored-By trailer to
+        # commit messages, which AGENTS.md rules out, and which a squash merge would carry into main.
+        #
+        # In both images, git is made to refuse a commit until user.name and user.email are set, rather than make up an
+        # author such as agent@<hostname>. A squash merge adds a Co-authored-by trailer for every author of the pull
+        # request's commits other than its own author, the agent's account, so a made-up author ends up on main.
         - command: |
             set -e
+            git config --global user.useConfigOnly true
             settings="$HOME/.claude/settings.json"
             if [ -x "$HOME/.local/bin/claude" ]; then
               mkdir -p "$(dirname "$settings")"
               [ -s "$settings" ] || echo '{}' > "$settings"
-              jq '.permissions.defaultMode = "auto"' "$settings" > "$settings.new"
+              jq '.permissions.defaultMode = "auto" | .attribution.commit = ""' "$settings" > "$settings.new"
               cat "$settings.new" > "$settings"
               rm "$settings.new"
             fi
