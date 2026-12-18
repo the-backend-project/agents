@@ -76,9 +76,11 @@ between commands literally.
 
 The skill [`/release`](.agents/skills/release) releases the library of a repository that publishes to GitHub Packages,
 such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/release` to have it propose a version,
-in a worktree of the repository (see [Worktrees](#worktrees)). It needs write access to the repository. The agent then:
+in a checkout of the repository, which it leaves as it is. It needs write access to the repository. The poms on `main`
+keep the version `main-SNAPSHOT`, and a release takes its version from its tag only, so there is no version to raise on
+`main` afterwards. The agent then:
 
-1. Checks that it runs in a worktree with no uncommitted changes, and that the repository has a `pom.xml` and the
+1. Checks that the repository has a `pom.xml` and the
    workflow `maven-deploy.yml`, which this repository hasn't, and that Maven can read the project, which needs
    [GitHub Packages](#reading-from-github-packages) where the parent pom comes from there. It stops where one of these
    fails. Then it checks that what is to be released is merged, that the required checks of the pull request that made
@@ -86,17 +88,12 @@ in a worktree of the repository (see [Worktrees](#worktrees)). It needs write ac
 2. Works out the version the pull requests since the last release call for: while below 1.0.0, the next minor version
    if one of them breaks something another repository relies on, and the next patch version otherwise. It proposes
    that version if you gave none, and warns you if you gave a lower one. It names the breaking changes it found, and
-   asks you. If the version on `main` wasn't raised after the last release, it tells you, and names the open pull
-   request that raises it.
+   asks you.
 3. Shows you the tag, the commit and the release notes that GitHub generates from the pull requests, and waits for you
    to confirm. Then it creates the release on that commit, which starts the repository's workflow `maven-deploy.yml`
    that publishes the library. A published version can't be replaced, which is why it waits for you here.
 4. Waits for the workflow, and stops and tells you why if it fails.
-5. Raises the version on `main` to the next snapshot, such as `0.7.0-SNAPSHOT` after `0.6.0`, in a pull request from
-   a new branch on `main`. It closes the open pull requests that raise the version to a lower one, such as one left
-   open after the release before, as superseded by it, and deletes their branches where the skill made them, named
-   `raise-version-to-*`. It leaves a branch of any other name, and a raise to a higher version, to you.
-6. Finds the repositories of the organization that depend on what changed, as a Maven dependency, by the conventions
+5. Finds the repositories of the organization that depend on what changed, as a Maven dependency, by the conventions
    they rely on, such as those of `backend`'s
    [Deploying the applications](https://the-backend-project.github.io/backend/deployment/), or in their documentation.
    In each it opens an issue, or comments on an open one that covers it, saying what changed and how to adapt, and adds
@@ -107,10 +104,8 @@ own stop before creating the release is all that guards it, so read what it show
 Outside a sandbox, the agent also asks for your approval of `gh release create`, which this repository's
 `.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking. It asks for many
 other commands of the skill too, such as `gh api`, which can change things as well as read them, `git merge-base`,
-`git rev-list`, `mvn versions:set`, `gh pr close`, `gh issue create` and `gh issue comment`, so read what each prompt
-is for rather than approving them all. The settings allow `gh release view`, `gh release list` and `gh run watch`, and
-`git push`, with which the skill deletes the branch of a raise it closed, after you approved closing it. They aren't
-shared files: give each repository that releases the same entries in its own settings, or the agent asks for those too.
+`git rev-list`, `gh issue create` and `gh issue comment`, so read what each prompt is for rather than approving them
+all. The settings allow `gh release view`, `gh release list` and `gh run watch`. They aren't shared files: give each repository that releases the same entries in its own settings, or the agent asks for those too.
 
 ## Shared conventions and skills
 
@@ -238,7 +233,7 @@ To work on several issues at the same time, each agent needs its own copy of the
 them should touch the main checkout, where you may have work in progress. A
 [Git worktree](https://git-scm.com/docs/git-worktree) gives each one that: another working directory with a branch
 checked out, which shares the main checkout's repository. You create a worktree for the issue and start the agent in
-it. Started in the main checkout, `/fix` and `/release` stop and ask you to start them in a worktree. Started in a
+it. Started in the main checkout, `/fix` stops and asks you to start it in a worktree. Started in a
 worktree of another repository than the issue's, `/fix` offers to move the issue there if you can write to it, or
 stops (see [The `/fix` skill](#the-fix-skill)).
 
