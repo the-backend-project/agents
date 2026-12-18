@@ -42,9 +42,9 @@ after checking that it runs in a worktree, the agent checks that the issue you n
 repository. If it doesn't, it tells you so and offers to move the issue to the worktree's repository, as for an issue
 about the `/fix` skill opened in another repository. It warns that GitHub drops the labels and milestone the worktree's
 repository doesn't have, and that work may have started in the issue's repository if it is assigned to someone else or
-has linked pull requests. If you decline, it stops, and you start it in a worktree of the issue's repository. For a bare
-number, which names an issue in every repository, it shows you the worktree's repository's issue with that number and
-asks whether that is the one you meant: name the repository, as in `backend#N`, to skip the question. The agent then:
+has linked pull requests. If you decline, it stops, and you start it in a worktree of the issue's repository. A bare
+number, `N` or `#N`, means an issue of the worktree's repository, as GitHub reads it: name the repository, as in
+`backend#N`, for an issue of another one. The agent then:
 
 1. Assigns the issue to you (the user `gh` is logged in as) and moves it to In Progress on the board. If someone else,
    such as another agent's account, is already assigned, it asks you first. Without write access to the repository it
