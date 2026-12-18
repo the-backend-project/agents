@@ -77,7 +77,7 @@ between commands literally.
 The skill [`/release`](.agents/skills/release) releases the library of a repository that publishes to GitHub Packages,
 such as `backend`, `transport-kafka` and `deploy-azure`: run `/release V`, or `/release` to have it propose a version,
 in a checkout of the repository, which it leaves as it is. It needs write access to the repository. The poms on `main`
-keep the version `main-SNAPSHOT`, and a release takes its version from its tag only, so there is no version to raise on
+keep the version `0-SNAPSHOT`, and a release takes its version from its tag only, so there is no version to raise on
 `main` afterwards. The agent then:
 
 1. Checks that the repository has a `pom.xml` and the
