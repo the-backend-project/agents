@@ -457,12 +457,12 @@ that talks to agents over ACP.
 > Everything in these directories is visible to the agent, and can be changed by it. With the
 > [web kit](#letting-the-sandbox-reach-the-web), the agent can send all of that to the web too.
 >
-> A sandbox's workspaces and kits are fixed when it is created: `sbx kit add`, which added a kit to an existing
+> A sandbox's workspaces, kits and memory are fixed when it is created: `sbx kit add`, which added a kit to an existing
 > sandbox, is deprecated since sbx 0.56, and refuses kits that declare a credential. To change them, remove the sandbox
 > with `sbx rm`, create it again, with the kits it had, such as [intellij-mcp](#intellijs-tools-in-the-sandbox) and
-> [web](#letting-the-sandbox-reach-the-web), and [set it up](#setting-up-the-sandboxes) again, with its secrets and
-> git user. Approve again the credentials that kits such as [github-packages](#reading-from-github-packages) ask for.
-> It starts with empty caches, such as Maven's repository.
+> [web](#letting-the-sandbox-reach-the-web), and [set it up](#setting-up-the-sandboxes) again, with its secrets and git
+> user. Approve again the credentials that kits such as [github-packages](#reading-from-github-packages) ask for. It
+> starts with empty caches, such as Maven's repository.
 
 Set the directory and the kits for the commands below, with your own path and the kits of the repositories you work
 on, here `backend`'s. The directory is created if it doesn't exist. `backend`'s test databases need the sandbox to
@@ -470,8 +470,19 @@ have 4K memory pages, which `--page-size 4k` gives it on Apple silicon, from sbx
 [The test databases](https://the-backend-project.github.io/backend/coding-agents/#the-test-databases)). The page size is
 fixed when the sandbox is created, like its workspaces.
 
+Set the sandbox's memory too, with `--memory`, which is also fixed when the sandbox is created. Without it a sandbox
+gets half of the host's memory, at most 32 GiB, such as 17.5 GiB on a Mac with 36 GB. Everything in the sandbox
+shares it, the containers of its own Docker daemon included, and half is too little to build a native image next to
+the services of the tests: `native-image` alone needs up to 13.4 GiB, SQL Server about 2 GiB, and Kafka, Maven and
+the test JVMs a few GiB more. With too little, the build fails with `cannot allocate memory`, or the test services
+stop and the tests fail as if the change had broken them. 24 GiB is enough for both. `sbx` warns when a sandbox gets
+more than three quarters of the host's memory, and sandboxes running at the same time share the host's, so on a
+smaller host give less, and don't run native builds in both sandboxes at once. The sandbox takes all the host's CPUs,
+at most 16 on Linux arm64, unless `--cpus` says otherwise.
+
 ```shell
 repos=~/repos              # the main checkouts and their worktrees
+memory=24g                 # the sandbox's memory
 base='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/base'
 java='git+https://github.com/the-backend-project/backend.git#ref=main&dir=.agents/docker-sbx/java'
 mkdir -p "$repos"
@@ -489,13 +500,13 @@ repositories:
 **Claude Code:**
 
 ```shell
-sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" claude "$repos"
+sbx create --name backend-claude --page-size 4k --memory "$memory" --kit "$base" --kit "$java" claude "$repos"
 ```
 
 **Mistral Vibe:**
 
 ```shell
-sbx create --name backend-vibe --page-size 4k --kit "$base" --kit "$java" sbx/vibe "$repos"
+sbx create --name backend-vibe --page-size 4k --memory "$memory" --kit "$base" --kit "$java" sbx/vibe "$repos"
 ```
 
 ### With ACP
@@ -518,7 +529,7 @@ version of Claude Code as the terminal UI. Don't pin a version, as for Vibe's im
 latest, and Docker publishes a release for each release of the adapter.
 
 ```shell
-sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit sbx/claude-acp claude "$repos" "$editor_worktrees"
+sbx create --name backend-claude --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit sbx/claude-acp claude "$repos" "$editor_worktrees"
 ```
 
 **Mistral Vibe:** [docker-sbx/vibe-acp](docker-sbx/vibe-acp) adds Vibe's server, `/opt/vibe-acp/vibe-acp`, in a
@@ -527,7 +538,7 @@ Vibe's default agent in the sandbox, as `vibe-acp` has no option for it.
 
 ```shell
 vibe_acp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-acp'
-sbx create --name backend-vibe --page-size 4k --kit "$base" --kit "$java" --kit "$vibe_acp" sbx/vibe "$repos" "$editor_worktrees"
+sbx create --name backend-vibe --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_acp" sbx/vibe "$repos" "$editor_worktrees"
 ```
 
 The terminal UI works in these sandboxes too. To give a sandbox created without ACP its ACP kit, remove it with
@@ -608,7 +619,7 @@ didn't write as it is. It needs a kit with Maven that makes Java trust the proxy
 
     ```shell
     github_packages='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/github-packages'
-    sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit "$github_packages" claude "$repos"
+    sbx create --name backend-claude --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$github_packages" claude "$repos"
     ```
 
    `sbx` keeps the approval in `~/.config/sbx/credentials.yaml` on the host. Where it can't ask, as with `--detach`,
@@ -706,7 +717,7 @@ with `claude mcp add` for Claude Code, and in `~/.vibe/config.toml` for Vibe. Ad
 
 ```shell
 intellij_mcp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/intellij-mcp'
-sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit "$intellij_mcp" claude "$repos"
+sbx create --name backend-claude --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$intellij_mcp" claude "$repos"
 ```
 
 The tools act in the IDE on the host, outside the sandbox: they can change the project's files, run its run
@@ -884,7 +895,7 @@ shows you. To add it to an existing sandbox, remove the sandbox with `sbx rm` an
 
 ```shell
 web='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/web'
-sbx create --name backend-claude --page-size 4k --kit "$base" --kit "$java" --kit "$web" claude "$repos"
+sbx create --name backend-claude --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$web" claude "$repos"
 ```
 
 The `deny-all` policy set in the
