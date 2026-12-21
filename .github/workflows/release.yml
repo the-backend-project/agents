@@ -21,6 +21,7 @@
 #       uses: the-backend-project/agents/.github/workflows/release.yml@main
 #       permissions:
 #         contents: read
+#         packages: read
 #         pull-requests: read
 #         checks: read
 #         statuses: read
@@ -32,13 +33,15 @@
 #
 # It releases the last commit of main, if a pull request other than a sync of the shared files was merged since the last
 # release and the commit's build passed, with a version that the label breaking of the pull requests decides. Then it
-# waits for maven-deploy.yml to publish the package, and opens issues in the repositories that use it. bin/release.py
-# does all of it, and describes it.
+# waits for maven-deploy.yml to publish the package, and opens a pull request in each repository that uses it, which
+# raises the version and records the checksums. bin/release.py does all of it, and describes it.
 #
-# A release created with the job's token doesn't start maven-deploy.yml, and the job's token can't write issues in
-# other repositories, so the release and the issues are made with a token of the organization's GitHub App, whose
-# client id is in the variable SYNC_APP_CLIENT_ID and whose private key is in the secret SYNC_APP_PRIVATE_KEY, of the
-# organization or of the calling repository.
+# A release created with the job's token doesn't start maven-deploy.yml, and the job's token can't push to other
+# repositories, nor open pull requests there whose checks start. So the release and the pull requests are made with a
+# token of the organization's GitHub App, whose client id is in the variable SYNC_APP_CLIENT_ID and whose private key is
+# in the secret SYNC_APP_PRIVATE_KEY, of the organization or of the calling repository. Maven reads the packages in
+# GitHub Packages with the job's token, as a token of a GitHub App can't read a Maven package, so the caller grants
+# packages: read.
 name: Release
 
 on:
@@ -49,7 +52,7 @@ on:
         type: string
         default: ''
       dry-run:
-        description: Create nothing, only show what would be released and the issues that would be opened
+        description: Create nothing, only show what would be released and the pull requests that would be opened
         type: boolean
         default: false
     secrets:
@@ -66,14 +69,16 @@ on:
 jobs:
   release:
     runs-on: ubuntu-latest
-    # Waits for the runs on the commit and for the deploy, each up to 90 minutes
-    timeout-minutes: 200
+    # Waits for the runs on the commit and for the deploy, each up to 90 minutes, and then builds each repository that
+    # uses the library
+    timeout-minutes: 240
     # One release of a repository at a time, so that two don't take the same version
     concurrency:
       group: release-${{ github.repository }}
       cancel-in-progress: false
     permissions:
       contents: read
+      packages: read
       pull-requests: read
       checks: read
       statuses: read
@@ -90,6 +95,13 @@ jobs:
           repository: the-backend-project/agents
           ref: main
           path: agents
+      # Java, Maven and a settings.xml with the server github, whose credentials are the token of the job, to which
+      # bin/release.py adds the other repositories of GitHub Packages that a pom names. The release has no Maven
+      # repository of its own to restore, but Maven downloads from the mirror of Central that this sets up.
+      - name: Set up Maven
+        uses: the-backend-project/agents/.github/actions/set-up-maven@main
+        with:
+          build: release
       - name: Create a token of the GitHub App
         id: app
         uses: actions/create-github-app-token@v3
@@ -98,15 +110,25 @@ jobs:
           private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           permission-contents: write
+          permission-pull-requests: write
+          # To close the issues that releases opened before they opened pull requests
           permission-issues: write
-          permission-organization-projects: write
       - name: Release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
           WRITE_TOKEN: ${{ steps.app.outputs.token }}
+          # For Maven, which reads the packages in GitHub Packages with it
+          GITHUB_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
           VERSION: ${{ inputs.version }}
           DRY_RUN_OPTION: ${{ inputs.dry-run && '--dry-run' || '' }}
         run: |
+          # git pushes with gh as credential helper, which bin/release.py gives the App's token, and commits as the
+          # App's bot account
+          gh auth setup-git
+          user_id=$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)
+          git config --global user.name "$APP_SLUG[bot]"
+          git config --global user.email "$user_id+$APP_SLUG[bot]@users.noreply.github.com"
           # shellcheck disable=SC2086 # Empty or one option
           python3 -I agents/bin/release.py --version "$VERSION" $DRY_RUN_OPTION "${GITHUB_REPOSITORY#*/}"

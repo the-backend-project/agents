@@ -107,6 +107,7 @@ jobs:
     uses: the-backend-project/agents/.github/workflows/release.yml@main
     permissions:
       contents: read
+      packages: read
       pull-requests: read
       checks: read
       statuses: read
@@ -134,18 +135,33 @@ release would do. It:
    breaking pull requests first.
 5. Waits for the repository's own `maven-deploy.yml`, which the release starts, to publish the package. It stops there
    if publishing fails.
-6. Opens an issue in each repository of the organization whose poms use what the release publishes, as parent,
-   dependency or plugin, or comments on the one it opened for an earlier release if that is still open. The issue says
-   where the repository pins the version, such as `backend.version`, and for a release with breaking pull requests
-   quotes their sections `## How to adapt`. It adds new issues to the board as Todo. It can't see a repository that
-   relies on the library's conventions without a Maven dependency, such as deploy-azure on `backend`'s
+6. Opens a pull request in each repository of the organization whose poms use what the release publishes, as parent,
+   dependency, plugin or extension, from a branch such as `raise-backend-to-0.7.0`. It raises the version where the
+   repository pins it, such as the property `backend.version` and the version of the parent `backend-parent`, and
+   records the checksums in `.mvn/checksums/checksums.sha256` as the repository's `CONTRIBUTING.md` describes: it
+   removes the lines of the library at the old version, runs
+   `mvn verify -DskipTests -Daether.artifactResolver.postProcessor.trustedChecksums.record=true`, which records what
+   Maven resolves now, including the versions that a new parent manages, and sorts the file with `LC_ALL=C sort`. The
+   description says what the repository uses, and for a release with breaking pull requests quotes their sections
+   `## How to adapt`. Where the repository has to change its code, Maven fails, which the description shows, and so do
+   the pull request's checks: adapt the code on the branch, record the checksums again, and push. Otherwise the pull
+   request can be merged as it is. It isn't added to the board.
+
+   Where the pull request of an earlier release is still open, the release updates it instead: it merges `main` into
+   its branch, raises it to the new version, records again, pushes without force, retitles the pull request and says in
+   a comment that the new version supersedes the old one. It closes the issues that releases opened in the repository
+   before they opened pull requests. It can't see a repository that relies on the library's conventions without a
+   Maven dependency, such as deploy-azure on `backend`'s
    [Deploying the applications](https://the-backend-project.github.io/backend/deployment/).
 
-A release created with the job's own token wouldn't start `maven-deploy.yml`, and that token can't write issues in the
-other repositories. So the release and the issues are made with a token of the
-[GitHub App of the sync](#the-github-app-of-the-sync), which needs the permissions Issues and Organization projects for
-it, and whose client id and private key the calling repository needs as the variable `SYNC_APP_CLIENT_ID` and the
-secret `SYNC_APP_PRIVATE_KEY`, best set once for the organization. One release of a repository runs at a time.
+A release created with the job's own token wouldn't start `maven-deploy.yml`, and that token can't push to the other
+repositories, nor open pull requests there whose checks start. So the release and the pull requests are made with a
+token of the [GitHub App of the sync](#the-github-app-of-the-sync), which needs the permissions Contents, Pull requests
+and Issues for it, Issues to close the issues of earlier releases. Maven reads the packages in GitHub Packages with the
+job's own token, as a token of a GitHub App can't read a Maven package there, so the calling workflow grants
+`packages: read`: without it the workflow doesn't start. The calling repository needs the App's client id as the
+variable `SYNC_APP_CLIENT_ID` and its private key as the secret `SYNC_APP_PRIVATE_KEY`, best set once for the
+organization. One release of a repository runs at a time.
 An owner of the organization sets them, with a private key generated for the purpose in the App's settings, and the
 repositories that release named:
 
@@ -162,10 +178,11 @@ The skill [`/release`](.agents/skills/release) starts the workflow of the reposi
 
 1. Checks that the repository has the workflow, and that the pull requests or issues you named are merged.
 2. Starts a dry run, which creates nothing, and waits for it.
-3. Shows you the version, the commit, the breaking pull requests, the notes and the issues it would open, and waits for
+3. Shows you the version, the commit, the breaking pull requests, the notes and the pull requests it would open, and
+   waits for
    you to confirm. A published version can't be replaced, which is why it waits for you here. Then it starts the
    workflow with that version, and waits for the release and the package.
-4. Reports the release, the package and the issues, or why the run failed.
+4. Reports the release, the package and the pull requests, or why the run failed.
 
 Outside a sandbox, the agent asks for your approval of `gh workflow run`, which this repository's
 `.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking, as it starts the
@@ -244,12 +261,13 @@ of the steps are in the browser. GitHub has no command that creates an App, so t
 that posts the App's settings to GitHub, where you confirm them.
 
 1. Create the App. The manifest gives it no webhook, keeps it private to the organization, and gives it the repository
-   permissions Contents, Pull requests and Issues, and the organization permission Projects, all Read and write.
-   Contents lets the sync push and the release workflow create releases, and Issues and Projects let that workflow
-   open issues in the repositories that use a library and add them to the board. It needs no other permission: the
+   permissions Contents, Pull requests and Issues, all Read and write. Contents and Pull requests let the sync and the
+   release workflow push branches and open pull requests, and the release workflow create releases. Issues lets that
+   workflow close the issues that releases opened before they opened pull requests. It needs no other permission: the
    workflow syncs only repositories that have `check-shared-files.yml` already, and so doesn't change their workflows.
-   For an App created before the release workflow, add Issues and Projects in its settings, under Permissions and
-   events, and accept the new permissions for its installation.
+   For an App created before the release workflow, add Issues in its settings, under Permissions and events, and
+   accept the new permissions for its installation. Organization projects, which the release workflow needed when it
+   opened issues and added them to the board, can be removed there.
 
     ```shell
     cat > /tmp/sync-app.html <<'EOF'
@@ -260,7 +278,7 @@ that posts the App's settings to GitHub, where you confirm them.
       "hook_attributes": {"url": "https://github.com/the-backend-project/agents", "active": false},
       "redirect_url": "https://github.com/the-backend-project/agents",
       "public": false,
-      "default_permissions": {"contents": "write", "pull_requests": "write", "issues": "write", "organization_projects": "write"},
+      "default_permissions": {"contents": "write", "pull_requests": "write", "issues": "write"},
       "default_events": []
     }'>
     </form>
