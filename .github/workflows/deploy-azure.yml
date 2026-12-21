@@ -95,6 +95,12 @@ jobs:
       ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # Pulumi opens its backend in Blob Storage and its secrets provider in Key Vault with the Azure SDK's
+      # DefaultAzureCredential, which would stop at the managed identity of the runner, an Azure VM whose endpoint
+      # answers 401, before trying the Azure CLI's login. This makes it use the Azure CLI's login only. That login can't
+      # get new tokens once its first one expires, after about an hour, since the token from GitHub it was made with
+      # expired minutes after it (Azure/login#372), so Pulumi loses its state in a longer deployment.
+      AZURE_TOKEN_CREDENTIALS: AzureCLICredential
       # Pulumi needs no account of Pulumi Cloud, and asks nothing
       PULUMI_SKIP_UPDATE_CHECK: 'true'
     steps:

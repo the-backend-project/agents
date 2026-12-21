@@ -845,6 +845,11 @@ deployments, such as images pinned by digest, and never for secrets. The stack's
 with the Azure CLI and Pulumi still logged in, and the stack in `STACK`, so that a script can check that the
 deployment answers, with the outputs and secrets of the stack. One deployment of a stack runs at a time.
 
+Pulumi reaches its backend and the key with the Azure CLI's login, while the Azure Native provider logs in with OpenID
+Connect itself. The Azure CLI can't get new tokens from that login once its first ones expire, after about an hour
+([Azure/login#372](https://github.com/Azure/login/issues/372)), so a `pulumi up` that runs longer fails, and leaves
+the stack locked.
+
 ## Repository settings and rulesets
 
 Every repository of the organization that isn't archived has the same pull request settings, rulesets and labels,
