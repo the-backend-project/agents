@@ -15,29 +15,41 @@
 4. Creates the release on the commit, with notes that GitHub generates from the last release, which
    .github/release.yml of the repository groups by label.
 5. Waits for the run of the repository's maven-deploy.yml that the release starts, which publishes the package.
-6. Opens an issue in each other repository of the organization whose poms use what the release publishes, or comments
-   on the one it opened before if that is still open, and adds new issues to the board as Todo. For a release with
-   breaking pull requests it quotes their sections "How to adapt".
+6. Opens a pull request in each other repository of the organization whose poms use what the release publishes, on a
+   branch from main such as raise-backend-to-0.7.0. It raises the version where the poms pin it, as a property, or the
+   version of a parent, dependency, plugin or extension, and records the checksums in .mvn/checksums/checksums.sha256:
+   it removes the lines of the library's artifacts at the versions it raised from, runs
+   mvn verify -DskipTests -Daether.artifactResolver.postProcessor.trustedChecksums.record=true, which records what
+   Maven resolves now, also what was removed but is still resolved, and sorts the file as LC_ALL=C sort does. The
+   description says what the repository uses and, for a release with breaking pull requests, quotes their sections
+   "How to adapt". If the pull request of an earlier release is still open, it merges main into its branch, raises it
+   to the new version, pushes without force, retitles the pull request and comments on it instead. It closes the
+   issues that earlier versions of the script opened instead of pull requests. It goes on with the other repositories
+   when one fails, and exits with 1 at the end.
 
-With --dry-run it does the checks and prints the release and the issues it would make, but creates nothing and doesn't
-wait for runs.
+With --dry-run it does the checks and prints the release and the pull requests it would make, with the change to the
+poms, but pushes and creates nothing, records no checksums, as the version isn't published, and doesn't wait for runs.
 
 It runs gh with the token in GH_TOKEN for what it reads of the repository, and in WRITE_TOKEN, where set, for the rest:
 creating the release, generating the notes of a dry run, which takes write access too, and reading and writing the other
-repositories and the board. The workflow passes the job's token and a token of the organization's GitHub App, as a
-release created with the job's token wouldn't start maven-deploy.yml. Run by hand, both are your own gh login.
-GITHUB_WORKFLOW, which Actions sets, names the workflow whose runs on the commit are not waited for, since this is one
-of them.
+repositories, also with git, which needs gh as its credential helper (gh auth setup-git) and a committer. The workflow
+passes the job's token and a token of the organization's GitHub App, as a release created with the job's token wouldn't
+start maven-deploy.yml. Run by hand, both are your own gh login. Maven reads the packages in GitHub Packages with the
+credentials of ~/.m2/settings.xml, to which it adds, for each repository of GitHub Packages that a pom names without
+credentials there, those in the environment variables GITHUB_ACTOR and GITHUB_TOKEN. GITHUB_WORKFLOW, which Actions
+sets, names the workflow whose runs on the commit are not waited for, since this is one of them.
 
 The report is printed, and added to GITHUB_STEP_SUMMARY and GITHUB_OUTPUT (version, release-url) where those are set.
 """
 
 import argparse
+import collections
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ElementTree
 
@@ -45,12 +57,13 @@ ORG = 'the-backend-project'
 BREAKING = 'breaking'
 # The branch the workflow Sync the shared files opens its pull requests from
 SYNC_BRANCH = 'sync-shared-files'
-# Marks the issues this script opens in a repository that uses the library, so that a later release finds them
-MARKER = '<!-- release-issue: {repo} -->'
-# The board, its Status field and the field's option Todo, as in the skill /fix
-PROJECT_ID = 'PVT_kwDOCtCyDc4An_-_'
-STATUS_FIELD_ID = 'PVTSSF_lADOCtCyDc4An_-_zgfpLXU'
-TODO_OPTION_ID = 'f75ad846'
+# Marks the pull requests this script opens in a repository that uses the library, so that a later release finds them
+PULL_REQUEST_MARKER = '<!-- release-pull-request: {repo} -->'
+# Marked the issues that earlier versions of this script opened instead, which a release closes
+ISSUE_MARKER = '<!-- release-issue: {repo} -->'
+# The checksums of the artifacts that Maven resolves, which the repositories record as their CONTRIBUTING.md describes
+CHECKSUMS = '.mvn/checksums/checksums.sha256'
+RECORD_PROPERTY = 'aether.artifactResolver.postProcessor.trustedChecksums.record'
 # The longest wait for the runs on the commit and for the deploy, in seconds
 RUN_TIMEOUT = 90 * 60
 POLL_INTERVAL = 20
@@ -220,7 +233,7 @@ def wait_for_deploy(repo, version):
             if runs[0]['conclusion'] != 'success':
                 raise Failure(f'Publishing {version} failed ({runs[0]["url"]}). The release stays: GitHub Packages '
                               'refuses to replace what was published, so a rerun helps only if nothing of it was '
-                              'uploaded. No issues were opened in the repositories that use it.')
+                              'uploaded. No pull requests were opened in the repositories that use it.')
             return runs[0]['url']
         if not runs and time.time() > start + 300:
             raise Failure(f'The release {version} started no run of maven-deploy.yml within 5 minutes.')
@@ -231,6 +244,11 @@ def wait_for_deploy(repo, version):
 
 
 # 6. The repositories that use the library
+
+
+# Where a pom pins the version of an artifact of the library: kind is 'property', for a property, whose name is name, or
+# the element, parent, dependency, plugin or extension, whose artifactId is name. value is the version pinned.
+Pin = collections.namedtuple('Pin', 'path kind name value')
 
 
 def local(tag):
@@ -263,6 +281,20 @@ def poms(repo, ref):
     return result
 
 
+def local_poms(directory):
+    """The poms of a checkout, by path, leaving out what a build writes in target."""
+    result = {}
+    for parent, dirs, files in os.walk(directory):
+        dirs[:] = [d for d in dirs if d not in ('.git', 'target')]
+        if 'pom.xml' in files:
+            path = os.path.relpath(os.path.join(parent, 'pom.xml'), directory)
+            with open(os.path.join(directory, path)) as file:
+                root = parse_pom(file.read())
+            if root is not None:
+                result[path] = root
+    return result
+
+
 def published_artifacts(repo, sha):
     """The groupId and artifactId of each pom of the repository, which the release publishes."""
     artifacts = set()
@@ -275,17 +307,18 @@ def published_artifacts(repo, sha):
     return artifacts
 
 
-def uses(repo, artifacts):
-    """Where the poms of repo name one of the artifacts, as (what, version) pairs, version describing where the version
-    is pinned, or None where the pom names no version, as when a parent manages it."""
-    found = {}
-    repo_poms = poms(repo, 'HEAD')
+def uses(repo_poms, artifacts):
+    """Where the poms name one of the artifacts: the kinds of element that name each, by artifactId, and the pins of
+    their versions. A version that a parent manages, or that a property of a pom outside the repository gives, has no
+    pin."""
     properties = {}
     for path, root in repo_poms.items():
         for element in root.iter():
             if local(element.tag) == 'properties':
                 for prop in element:
-                    properties.setdefault(local(prop.tag), (path, (prop.text or '').strip()))
+                    name = local(prop.tag)
+                    properties.setdefault(name, set()).add(Pin(path, 'property', name, (prop.text or '').strip()))
+    used, pins = {}, set()
     for path, root in repo_poms.items():
         for element in root.iter():
             kind = local(element.tag)
@@ -298,15 +331,125 @@ def uses(repo, artifacts):
             match = re.fullmatch(r'\$\{([^}]+)\}', version or '')
             if match and match.group(1) in ('project.version', 'project.parent.version'):
                 continue
-            if match and match.group(1) in properties:
-                prop_path, value = properties[match.group(1)]
-                pin = f'the property `{match.group(1)}`, `{value}` in `{prop_path}`'
+            used.setdefault(key[1], set()).add(kind)
+            if match:
+                pins |= properties.get(match.group(1), set())
             elif version:
-                pin = f'the version of the {kind} `{key[1]}`, `{version}` in `{path}`'
-            else:
-                pin = None
-            found.setdefault(key[1], set()).add((kind, pin))
-    return found
+                pins.add(Pin(path, kind, key[1], version))
+    return used, pins
+
+
+def describe(pin):
+    if pin.kind == 'property':
+        return f'the property `{pin.name}`, `{pin.value}` in `{pin.path}`'
+    return f'the version of the {pin.kind} `{pin.name}`, `{pin.value}` in `{pin.path}`'
+
+
+def to_raise(pins, version):
+    """The pins of a version lower than the one released. A pin that isn't a version of the form 1.2.3 is left."""
+    lower = {pin for pin in pins if parse_version(pin.value) and parse_version(pin.value) < parse_version(version)}
+    for pin in sorted(pins - lower):
+        if not parse_version(pin.value):
+            warn(f'Not raising {describe(pin)}, which isn\'t a version of the form 1.2.3')
+    return lower
+
+
+def raise_pin(directory, pin, version):
+    """Raises the version of a pin in the text of its pom, which keeps the pom's layout and comments."""
+    name, value = re.escape(pin.name), re.escape(pin.value)
+    if pin.kind == 'property':
+        pattern = re.compile(rf'(<{name}>\s*){value}(\s*</{name}>)')
+    else:
+        # The element's artifactId and then its version, not past its end tag
+        inside = rf'(?:(?!</{pin.kind}>).)*?'
+        pattern = re.compile(rf'(<{pin.kind}>{inside}<artifactId>\s*{name}\s*</artifactId>{inside}<version>\s*)'
+                             rf'{value}(\s*</version>)', re.DOTALL)
+    path = os.path.join(directory, pin.path)
+    with open(path) as file:
+        text = file.read()
+    text, count = pattern.subn(lambda m: m.group(1) + version + m.group(2), text)
+    if not count:
+        raise Failure(f'Could not find {describe(pin)} in the text of the pom.')
+    with open(path, 'w') as file:
+        file.write(text)
+
+
+def maven_servers(repo_poms):
+    """The ids of the repositories in GitHub Packages that the poms name."""
+    ids = set()
+    for root in repo_poms.values():
+        for element in root.iter():
+            if local(element.tag) in ('repository', 'pluginRepository') and \
+                    'maven.pkg.github.com' in (child_text(element, 'url') or ''):
+                ids.add(child_text(element, 'id'))
+    return ids - {None, ''}
+
+
+def maven_settings(repo_poms, work_dir):
+    """A settings file with credentials for each repository in GitHub Packages that the poms name, from the environment
+    variables GITHUB_ACTOR and GITHUB_TOKEN as set-up-maven gives them, added to those of ~/.m2/settings.xml. None if
+    that has them all."""
+    path = os.path.expanduser('~/.m2/settings.xml')
+    text = open(path).read() if os.path.exists(path) else '<settings>\n</settings>\n'
+    root = parse_pom(text)
+    if root is None:
+        raise Failure(f'Could not read {path}.')
+    have = {child_text(server, 'id') for server in root.iter() if local(server.tag) == 'server'}
+    missing = sorted(maven_servers(repo_poms) - have)
+    if not missing:
+        return None
+    servers = ''.join(f'    <server>\n      <id>{server}</id>\n      <username>${{env.GITHUB_ACTOR}}</username>\n'
+                      f'      <password>${{env.GITHUB_TOKEN}}</password>\n    </server>\n' for server in missing)
+    if '</servers>' in text:
+        text = re.sub(r'\n?[ \t]*</servers>', lambda m: f'\n{servers}  </servers>', text, count=1)
+    else:
+        text = re.sub(r'(<settings\b[^>]*>)', lambda m: f'{m.group(1)}\n  <servers>\n{servers}  </servers>', text,
+                      count=1)
+    settings = os.path.join(work_dir, 'settings.xml')
+    with open(settings, 'w') as file:
+        file.write(text)
+    return settings
+
+
+def record_checksums(directory, settings):
+    """Records the checksums of what Maven resolves, as CONTRIBUTING.md of the repositories describes. Returns None, or
+    the first errors of Maven if it failed, as when the release breaks the code of the repository. Maven goes on with
+    the modules that don't depend on one that failed, and records what it resolved."""
+    args = ['mvn', '-B', '-fae', 'verify', '-DskipTests', f'-D{RECORD_PROPERTY}=true', *(['-s', settings] if settings
+                                                                                       else [])]
+    log(f'Running {" ".join(args)}')
+    result = subprocess.run(args, cwd=directory, capture_output=True, text=True)
+    if result.returncode == 0:
+        return None
+    lines = result.stdout.splitlines()
+    errors = '\n'.join([line for line in lines if line.startswith('[ERROR]')][:30] or lines[-30:])
+    warn(f'Maven failed in {directory}:\n{errors}')
+    return errors
+
+
+def prune_checksums(directory, artifacts, old_versions):
+    """Removes the lines of the artifacts at the old versions from the checksums file. Maven records them again if
+    something still resolves them, as another library built with the old version can."""
+    path = os.path.join(directory, CHECKSUMS)
+    prefixes = tuple(f'{group.replace(".", "/")}/{artifact}/{old}/' for group, artifact in artifacts
+                     for old in old_versions)
+    with open(path) as file:
+        lines = file.read().splitlines()
+    kept = [line for line in lines if line.strip() and not line.split(maxsplit=1)[-1].startswith(prefixes)]
+    write_checksums(path, kept)
+
+
+def sort_checksums(directory):
+    """Sorts the checksums file as LC_ALL=C sort does, by the bytes of each line, which is their code points."""
+    path = os.path.join(directory, CHECKSUMS)
+    with open(path) as file:
+        lines = [line for line in file.read().splitlines() if line.strip()]
+    write_checksums(path, sorted(lines))
+
+
+def write_checksums(path, lines):
+    with open(path, 'w') as file:
+        file.write(''.join(f'{line}\n' for line in lines))
 
 
 def how_to_adapt(body):
@@ -315,19 +458,19 @@ def how_to_adapt(body):
     return match.group(1).strip() if match and match.group(1).strip() else None
 
 
-def issue_text(repo, version, release_url, used, breaking_pulls):
+def pull_request_text(repo, version, release_url, used, raised, branch, checksums, maven_failure, breaking_pulls):
     lines = [f'[{repo} {version}]({release_url}) has been released. This repository uses it:', '']
-    pins = set()
-    for artifact, places in sorted(used.items()):
-        kinds = ', '.join(sorted({kind for kind, _ in places}))
-        lines.append(f'- `{artifact}`, as {kinds}')
-        pins |= {pin for _, pin in places if pin}
+    for artifact, kinds in sorted(used.items()):
+        lines.append(f'- `{artifact}`, as {", ".join(sorted(kinds))}')
+    lines += ['', f'This pull request raises its version to `{version}` where this repository pins it:', '']
+    lines += [f'- {describe(pin)}' for pin in sorted(raised)]
     lines.append('')
-    if pins:
-        lines.append(f'Raise its version to `{version}` where this repository pins it:')
-        lines.append('')
-        lines += [f'- {pin}' for pin in sorted(pins)]
-        lines.append('')
+    if checksums:
+        lines += [f'It records the checksums of what Maven resolves now in `{CHECKSUMS}`, and removes those of '
+                  f'{repo} at the versions it raised from.', '']
+    if maven_failure:
+        lines += ['Maven failed while recording them, so the checksums of the modules that it didn\'t build may be '
+                  'missing:', '', '```', maven_failure, '```', '']
     if breaking_pulls:
         lines.append('These pull requests of the release are breaking: a repository that uses the library may have to '
                      'change to take it. Check whether they touch what this repository uses.')
@@ -338,48 +481,129 @@ def issue_text(repo, version, release_url, used, breaking_pulls):
             lines.append(how_to_adapt(pull['body']) or 'The pull request doesn\'t say how to adapt: read it.')
             lines.append('')
     else:
-        lines.append('None of its pull requests is labelled breaking.')
-        lines.append('')
-    lines.append(f'The [notes of the release]({release_url}) list all its pull requests.')
+        lines += ['None of its pull requests is labelled breaking.', '']
+    lines += [f'If the checks fail, the release changed something this repository uses: adapt the code on the branch '
+              f'`{branch}`, as the sections `How to adapt` of the breaking pull requests say, record the checksums '
+              'again as `CONTRIBUTING.md` describes, and push.', '',
+              f'The [notes of the release]({release_url}) list all its pull requests. The workflow Release of {repo} '
+              f'opened this pull request with `bin/release.py` of {ORG}/agents, and updates it when it releases '
+              'another version before this one is merged.']
     return '\n'.join(lines)
 
 
-def open_issues(repo, version, release_url, artifacts, breaking_pulls, dry_run):
-    """Opens or comments on an issue in each repository that uses the artifacts, and returns the report's lines."""
-    report = []
-    marker = MARKER.format(repo=f'{ORG}/{repo}')
+def git(directory, *args, check=True):
+    """Runs git in a clone, with the write token for gh as credential helper."""
+    env = dict(os.environ)
+    if os.environ.get('WRITE_TOKEN'):
+        env['GH_TOKEN'] = os.environ['WRITE_TOKEN']
+    result = subprocess.run(['git', '-C', directory, *args], env=env, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        raise Failure(f'git {" ".join(args)} failed in {directory}: {result.stderr.strip()}')
+    return result
+
+
+def open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, dry_run):
+    """Opens or updates a pull request in each repository that uses the artifacts. Returns the report's lines and
+    whether it failed for any of them."""
+    report, failed = [], False
     names = gh_lines('repo', 'list', ORG, '--no-archived', '--limit', '1000', '--json', 'name', '--jq', '.[].name',
                      write=True)
-    for name in sorted(names):
-        if name == repo:
-            continue
-        used = uses(name, artifacts)
-        if not used:
-            continue
-        title = (f'Raise {repo} to {version} and adapt to its breaking changes' if breaking_pulls
-                 else f'Raise {repo} to {version}')
-        text = issue_text(repo, version, release_url, used, breaking_pulls)
-        existing = [i for i in gh_json('issue', 'list', '--repo', f'{ORG}/{name}', '--state', 'open', '--limit',
-                                       '1000', '--json', 'number,title,body,url', write=True)
-                    if marker in (i['body'] or '')]
-        if dry_run:
-            action = f'comment on {existing[0]["url"]}' if existing else 'open an issue'
-            report.append(f'- {name}: would {action}, "{title}"')
-            log(f'\n--- {name}: {action}, "{title}" ---\n{text}\n')
-            continue
-        if existing:
-            issue = existing[0]
-            comment(name, issue['number'], f'{version} supersedes the version this issue names.\n\n{text}')
-            if issue['title'] != title:
-                gh('issue', 'edit', str(issue['number']), '--repo', f'{ORG}/{name}', '--title', title, write=True)
-            report.append(f'- {name}: commented on {issue["url"]}')
-        else:
-            url = create_issue(name, title, f'{marker}\n{text}')
-            report.append(f'- {name}: opened {url}')
-            add_to_board(url)
+    with tempfile.TemporaryDirectory() as work_dir:
+        for name in sorted(names):
+            if name == repo or not uses(poms(name, 'HEAD'), artifacts)[0]:
+                continue
+            log(f'::group::{name}' if os.environ.get('GITHUB_ACTIONS') else f'\n--- {name} ---')
+            try:
+                report.append(f'- {name}: ' + raise_in(name, repo, version, release_url, artifacts, breaking_pulls,
+                                                       os.path.join(work_dir, name), dry_run))
+            except Failure as failure:
+                print(f'::error::{name}: {failure}' if os.environ.get('GITHUB_ACTIONS') else f'Error: {failure}',
+                      file=sys.stderr, flush=True)
+                report.append(f'- {name}: failed: {failure}')
+                failed = True
+            if os.environ.get('GITHUB_ACTIONS'):
+                log('::endgroup::')
     if not report:
         report.append('- No other repository of the organization uses what the release publishes.')
-    return report
+    return report, failed
+
+
+def raise_in(name, repo, version, release_url, artifacts, breaking_pulls, directory, dry_run):
+    """Opens or updates the pull request of a repository that uses the artifacts, and closes the issues that earlier
+    releases opened there. Returns what it did, for the report."""
+    marker = PULL_REQUEST_MARKER.format(repo=f'{ORG}/{repo}')
+    issue_marker = ISSUE_MARKER.format(repo=f'{ORG}/{repo}')
+    existing = [p for p in gh_json('pr', 'list', '--repo', f'{ORG}/{name}', '--state', 'open', '--limit', '1000',
+                                   '--json', 'number,title,body,url,headRefName', write=True)
+                if marker in (p['body'] or '')]
+    issues = [i for i in gh_json('issue', 'list', '--repo', f'{ORG}/{name}', '--state', 'open', '--limit', '1000',
+                                 '--json', 'number,body,url', write=True)
+              if issue_marker in (i['body'] or '')]
+    pull = existing[0] if existing else None
+    branch = pull['headRefName'] if pull else f'raise-{repo}-to-{version}'
+
+    gh('repo', 'clone', f'{ORG}/{name}', directory, '--', '--quiet', write=True)
+    # Lines that both main and the branch added to the checksums file are kept, and sorted again below
+    with open(os.path.join(directory, '.git', 'info', 'attributes'), 'a') as attributes:
+        attributes.write(f'/{CHECKSUMS} merge=union\n')
+    if git(directory, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{branch}', check=False).returncode == 0:
+        # The branch of an earlier release, or of an earlier run that failed, gets main merged into it, so that it is
+        # never force-pushed
+        git(directory, 'switch', '--quiet', branch)
+        if git(directory, 'merge', '--no-edit', 'origin/main', check=False).returncode != 0:
+            raise Failure(f'Merging main into {branch} failed. Resolve the conflicts on the branch, or close its pull '
+                          'request and delete the branch, and run the release again.')
+    else:
+        git(directory, 'switch', '--quiet', '-c', branch, 'origin/main')
+
+    repo_poms = local_poms(directory)
+    used, pins = uses(repo_poms, artifacts)
+    raised = to_raise(pins, version)
+    for pin in sorted(raised):
+        raise_pin(directory, pin, version)
+    if not raised and not pull:
+        return f'pins no version of {repo} lower than {version}: nothing to raise'
+    title = (f'Raise {repo} to {version} and adapt to its breaking changes' if breaking_pulls
+             else f'Raise {repo} to {version}')
+    checksums = os.path.exists(os.path.join(directory, CHECKSUMS))
+    if dry_run:
+        diff = git(directory, 'diff', 'origin/main', '--', '*pom.xml').stdout
+        action = f'update {pull["url"]}' if pull else f'open a pull request from {branch}'
+        log(f'Would {action}, "{title}", recording the checksums with Maven' if checksums else
+            f'Would {action}, "{title}"')
+        log(diff or f'The poms on {branch} pin no version of {repo} lower than {version}.')
+        closing = f', and close {", ".join(i["url"] for i in issues)}' if issues else ''
+        return f'would {action}, "{title}"{closing}'
+
+    maven_failure = None
+    if checksums:
+        prune_checksums(directory, artifacts, {pin.value for pin in raised})
+        maven_failure = record_checksums(directory, maven_settings(repo_poms, os.path.dirname(directory)))
+        sort_checksums(directory)
+    git(directory, 'add', '--update')
+    if git(directory, 'diff', '--cached', '--quiet', check=False).returncode != 0:
+        git(directory, 'commit', '--quiet', '-m', f'Raise {repo} to {version}',
+            '-m', f'Released in {release_url}. The checksums were recorded with Maven.' if checksums else
+            f'Released in {release_url}.')
+    git(directory, 'push', '--quiet', 'origin', branch)
+
+    text = f'{marker}\n' + pull_request_text(repo, version, release_url, used, raised or pins, branch, checksums,
+                                             maven_failure, breaking_pulls)
+    if pull:
+        run_with_input(['pr', 'edit', str(pull['number']), '--repo', f'{ORG}/{name}', '--title', title,
+                        '--body-file', '-'], text)
+        run_with_input(['pr', 'comment', str(pull['number']), '--repo', f'{ORG}/{name}', '--body-file', '-'],
+                       f'{version} supersedes the version this pull request raised to: it raises to {version} now.')
+        url, did = pull['url'], 'updated'
+    else:
+        url = run_with_input(['pr', 'create', '--repo', f'{ORG}/{name}', '--base', 'main', '--head', branch,
+                              '--title', title, '--body-file', '-'], text)
+        did = 'opened'
+    for issue in issues:
+        gh('issue', 'close', str(issue['number']), '--repo', f'{ORG}/{name}', '--comment',
+           f'Superseded by {url}, which raises {repo} to {version}.', write=True)
+    closed = f', and closed {", ".join(i["url"] for i in issues)}' if issues else ''
+    return f'{did} {url}' + (' (Maven failed while recording the checksums)' if maven_failure else '') + closed
 
 
 def run_with_input(args, text):
@@ -390,27 +614,6 @@ def run_with_input(args, text):
     if result.returncode != 0:
         raise Failure(f'gh {" ".join(args)} failed: {result.stderr.strip()}')
     return result.stdout.strip()
-
-
-def comment(repo, number, text):
-    run_with_input(['issue', 'comment', str(number), '--repo', f'{ORG}/{repo}', '--body-file', '-'], text)
-
-
-def create_issue(repo, title, text):
-    return run_with_input(['issue', 'create', '--repo', f'{ORG}/{repo}', '--title', title, '--body-file', '-'], text)
-
-
-def add_to_board(url):
-    result = gh('project', 'item-add', '1', '--owner', ORG, '--url', url, '--format', 'json', '--jq', '.id',
-                write=True, check=False)
-    item = result.stdout.strip()
-    if result.returncode != 0 or not item:
-        warn(f'Could not add {url} to the board: {result.stderr.strip()}')
-        return
-    result = gh('project', 'item-edit', '--id', item, '--project-id', PROJECT_ID, '--field-id', STATUS_FIELD_ID,
-                '--single-select-option-id', TODO_OPTION_ID, write=True, check=False)
-    if result.returncode != 0:
-        warn(f'Could not set {url} to Todo on the board: {result.stderr.strip()}')
 
 
 # The release
@@ -464,13 +667,13 @@ def release(repo, version_input, dry_run):
         log(f'Published the package: {deploy_url}')
 
     artifacts = published_artifacts(repo, sha)
-    issues = open_issues(repo, version, release_url, artifacts, breaking_pulls, dry_run)
+    pulls_report, failed = open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, dry_run)
     report = [f'### {"Dry run: would release" if dry_run else "Released"} {repo} {version}', '',
               f'- Release: {release_url}', f'- Commit: {sha}',
               f'- Package: {deploy_url or "not published in a dry run"}',
               f'- Breaking pull requests: {", ".join(p["url"] for p in breaking_pulls) or "none"}', '',
-              'Issues in the repositories that use it:', '', *issues]
-    return version, release_url, report
+              'Pull requests in the repositories that use it:', '', *pulls_report]
+    return version, release_url, report, failed
 
 
 def main():
@@ -492,7 +695,8 @@ def main():
     if os.environ.get('GITHUB_OUTPUT') and result:
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'version={result[0]}\nrelease-url={result[1]}\n')
-    return 0
+    # The release stays, but a repository that uses it didn't get its pull request
+    return 1 if result and result[3] else 0
 
 
 if __name__ == '__main__':
