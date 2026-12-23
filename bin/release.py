@@ -11,7 +11,10 @@
    failed, waiting for those still going.
 3. Chooses the version: below 1.0.0 the next minor version if a pull request since the last release has the label
    breaking, and the next patch version otherwise; from 1.0.0 the next major version or the next minor version; 0.1.0
-   with no release yet. --version overrides it.
+   with no release yet. --version overrides it. It stops if the repository has no label breaking, which
+   bin/set-up-repository.sh creates, since without it every release would take the next patch version. It names the
+   pull requests that change a pom.xml but aren't labelled breaking, as such a change can break the build of a
+   repository that uses the library.
 4. Creates the release on the commit, with notes that GitHub generates from the last release, which
    .github/release.yml of the repository groups by label.
 5. Waits for the run of the repository's maven-deploy.yml that the release starts, which publishes the package.
@@ -22,10 +25,10 @@
    mvn verify -DskipTests -Daether.artifactResolver.postProcessor.trustedChecksums.record=true, which records what
    Maven resolves now, also what was removed but is still resolved, and sorts the file as LC_ALL=C sort does. The
    description says what the repository uses and, for a release with breaking pull requests, quotes their sections
-   "How to adapt". If the pull request of an earlier release is still open, it merges main into its branch, raises it
-   to the new version, pushes without force, retitles the pull request and comments on it instead. It closes the
-   issues that earlier versions of the script opened instead of pull requests. It goes on with the other repositories
-   when one fails, and exits with 1 at the end.
+   "How to adapt", and names the pull requests that change poms without the label. If the pull request of an earlier
+   release is still open, it merges main into its branch, raises it to the new version, pushes without force, retitles
+   the pull request and comments on it instead. It closes the issues that earlier versions of the script opened instead
+   of pull requests. It goes on with the other repositories when one fails, and exits with 1 at the end.
 
 With --dry-run it does the checks and prints the release and the pull requests it would make, with the change to the
 poms, but pushes and creates nothing, records no checksums, as the version isn't published, and doesn't wait for runs.
@@ -147,6 +150,23 @@ def pull_requests_since(repo, last_tag, sha):
 
 def is_breaking(pull):
     return any(label['name'] == BREAKING for label in pull['labels'])
+
+
+def check_breaking_label(repo):
+    """Fails if the repository has no label breaking, as then no pull request can have it."""
+    if gh('api', f'repos/{ORG}/{repo}/labels/{BREAKING}', check=False).returncode != 0:
+        raise Failure(f'{ORG}/{repo} has no label {BREAKING}, so no pull request can be labelled breaking and every '
+                      'release would take the next patch version. An owner of the organization sets the repository up '
+                      f'with bin/set-up-repository.sh {repo} of {ORG}/agents. Then label the breaking pull requests '
+                      'since the last release, and run the release again.')
+
+
+def changes_poms(repo, pull):
+    """Whether the pull request changes a pom.xml, which can break the build of a repository that uses the library,
+    as when it removes a version that a parent manages."""
+    files = gh_lines('api', '--paginate', f'repos/{ORG}/{repo}/pulls/{pull["number"]}/files?per_page=100',
+                     '--jq', '.[].filename')
+    return any(os.path.basename(f) == 'pom.xml' for f in files)
 
 
 # 2. The build of the commit
@@ -458,7 +478,8 @@ def how_to_adapt(body):
     return match.group(1).strip() if match and match.group(1).strip() else None
 
 
-def pull_request_text(repo, version, release_url, used, raised, branch, checksums, maven_failure, breaking_pulls):
+def pull_request_text(repo, version, release_url, used, raised, branch, checksums, maven_failure, breaking_pulls,
+                      pom_pulls):
     lines = [f'[{repo} {version}]({release_url}) has been released. This repository uses it:', '']
     for artifact, kinds in sorted(used.items()):
         lines.append(f'- `{artifact}`, as {", ".join(sorted(kinds))}')
@@ -482,6 +503,12 @@ def pull_request_text(repo, version, release_url, used, raised, branch, checksum
             lines.append('')
     else:
         lines += ['None of its pull requests is labelled breaking.', '']
+    if pom_pulls:
+        lines.append('These pull requests of the release change its poms but aren\'t labelled breaking. If Maven or '
+                     'the checks fail, look at them first, as for a version that a parent no longer manages:')
+        lines.append('')
+        lines += [f'- [{pull["title"]}]({pull["url"]})' for pull in pom_pulls]
+        lines.append('')
     lines += [f'If the checks fail, the release changed something this repository uses: adapt the code on the branch '
               f'`{branch}`, as the sections `How to adapt` of the breaking pull requests say, record the checksums '
               'again as `CONTRIBUTING.md` describes, and push.', '',
@@ -502,7 +529,7 @@ def git(directory, *args, check=True):
     return result
 
 
-def open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, dry_run):
+def open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, pom_pulls, dry_run):
     """Opens or updates a pull request in each repository that uses the artifacts. Returns the report's lines and
     whether it failed for any of them."""
     report, failed = [], False
@@ -515,7 +542,7 @@ def open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, dr
             log(f'::group::{name}' if os.environ.get('GITHUB_ACTIONS') else f'\n--- {name} ---')
             try:
                 report.append(f'- {name}: ' + raise_in(name, repo, version, release_url, artifacts, breaking_pulls,
-                                                       os.path.join(work_dir, name), dry_run))
+                                                       pom_pulls, os.path.join(work_dir, name), dry_run))
             except Failure as failure:
                 print(f'::error::{name}: {failure}' if os.environ.get('GITHUB_ACTIONS') else f'Error: {failure}',
                       file=sys.stderr, flush=True)
@@ -528,7 +555,7 @@ def open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, dr
     return report, failed
 
 
-def raise_in(name, repo, version, release_url, artifacts, breaking_pulls, directory, dry_run):
+def raise_in(name, repo, version, release_url, artifacts, breaking_pulls, pom_pulls, directory, dry_run):
     """Opens or updates the pull request of a repository that uses the artifacts, and closes the issues that earlier
     releases opened there. Returns what it did, for the report."""
     marker = PULL_REQUEST_MARKER.format(repo=f'{ORG}/{repo}')
@@ -588,7 +615,7 @@ def raise_in(name, repo, version, release_url, artifacts, breaking_pulls, direct
     git(directory, 'push', '--quiet', 'origin', branch)
 
     text = f'{marker}\n' + pull_request_text(repo, version, release_url, used, raised or pins, branch, checksums,
-                                             maven_failure, breaking_pulls)
+                                             maven_failure, breaking_pulls, pom_pulls)
     if pull:
         run_with_input(['pr', 'edit', str(pull['number']), '--repo', f'{ORG}/{name}', '--title', title,
                         '--body-file', '-'], text)
@@ -639,8 +666,13 @@ def release(repo, version_input, dry_run):
         return None
 
     check_build(repo, sha, dry_run)
+    check_breaking_label(repo)
 
     breaking_pulls = [p for p in pulls if is_breaking(p)]
+    pom_pulls = [p for p in counted if not is_breaking(p) and changes_poms(repo, p)]
+    for pull in pom_pulls:
+        warn(f'#{pull["number"]} changes poms but isn\'t labelled {BREAKING}: check that a repository that uses the '
+             f'library doesn\'t have to change to take it ({pull["url"]})')
     proposed = next_version(last_tag, bool(breaking_pulls))
     version = version_input or format_version(proposed)
     check_version(repo, version, last_tag, proposed)
@@ -667,11 +699,14 @@ def release(repo, version_input, dry_run):
         log(f'Published the package: {deploy_url}')
 
     artifacts = published_artifacts(repo, sha)
-    pulls_report, failed = open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, dry_run)
+    pulls_report, failed = open_pull_requests(repo, version, release_url, artifacts, breaking_pulls, pom_pulls,
+                                              dry_run)
     report = [f'### {"Dry run: would release" if dry_run else "Released"} {repo} {version}', '',
               f'- Release: {release_url}', f'- Commit: {sha}',
               f'- Package: {deploy_url or "not published in a dry run"}',
-              f'- Breaking pull requests: {", ".join(p["url"] for p in breaking_pulls) or "none"}', '',
+              f'- Breaking pull requests: {", ".join(p["url"] for p in breaking_pulls) or "none"}',
+              f'- Pull requests that change poms without the label {BREAKING}: '
+              f'{", ".join(p["url"] for p in pom_pulls) or "none"}', '',
               'Pull requests in the repositories that use it:', '', *pulls_report]
     return version, release_url, report, failed
 
