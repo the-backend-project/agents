@@ -1,7 +1,7 @@
 {
   ".github": [],
   "agents": ["check"],
-  "backend": ["changes", "hello-world", "identity-provider", "verified"],
+  "backend": ["changes", "hello-world", "verified"],
   "deploy-azure": ["build"],
   "kibitzer": ["build", "images"],
   "ncpeh-demo": ["build", "images"],
