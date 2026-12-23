@@ -2,7 +2,10 @@
   ".github": [],
   "agents": ["check"],
   "backend": ["changes", "hello-world", "verified"],
+  "blog": [],
+  "blog-articles": [],
   "deploy-azure": ["build"],
+  "identity-provider": ["images", "verified"],
   "kibitzer": ["build", "images"],
   "ncpeh-demo": ["build", "images"],
   "transport-kafka": ["build"]
