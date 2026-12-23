@@ -46,7 +46,11 @@ about the `/fix` skill opened in another repository. It warns that GitHub drops 
 repository doesn't have, and that work may have started in the issue's repository if it is assigned to someone else or
 has linked pull requests. If you decline, it stops, and you start it in a worktree of the issue's repository. A bare
 number, `N` or `#N`, means an issue of the worktree's repository, as GitHub reads it: name the repository, as in
-`backend#N`, for an issue of another one. The agent then:
+`backend#N`, for an issue of another one.
+
+A worktree made from an old commit has an old copy of the skill. So the agent first fetches `main` and, if it has
+changes to the skill that the worktree doesn't, follows the skill as it is on `main`, as `/release` does too. The agent
+then:
 
 1. Assigns the issue to you (the user `gh` is logged in as) and moves it to In Progress on the board. If someone else,
    such as another agent's account, is already assigned, it asks you first. Without write access to the repository it
@@ -129,7 +133,11 @@ release would do. It:
 3. Chooses the version from the label `breaking`, which [`/fix`](#the-fix-skill) or a reviewer puts on a pull request
    that a repository using the library has to adapt to. Below 1.0.0 that is the next minor version if one of the pull
    requests since the last release has the label, and the next patch version otherwise. From 1.0.0 it is the next major
-   or the next minor version, and with no release yet `0.1.0`. The input `version` overrides it.
+   or the next minor version, and with no release yet `0.1.0`. The input `version` overrides it. It stops if the
+   repository has no label `breaking`, which [bin/set-up-repository.sh](#repository-settings-and-rulesets) creates, as
+   without it every release would be a patch. It warns of the pull requests that change a `pom.xml` without the label,
+   since removing a version that a parent manages, for example, can break the build of a repository that uses the
+   library.
 4. Creates the release on that commit, with the notes GitHub generates from the last release. The repository's
    `.github/release.yml`, which `bin/sync-shared-files.sh` adds to a repository with `maven-deploy.yml`, lists the
    breaking pull requests first.
@@ -143,9 +151,10 @@ release would do. It:
    `mvn verify -DskipTests -Daether.artifactResolver.postProcessor.trustedChecksums.record=true`, which records what
    Maven resolves now, including the versions that a new parent manages, and sorts the file with `LC_ALL=C sort`. The
    description says what the repository uses, and for a release with breaking pull requests quotes their sections
-   `## How to adapt`. Where the repository has to change its code, Maven fails, which the description shows, and so do
-   the pull request's checks: adapt the code on the branch, record the checksums again, and push. Otherwise the pull
-   request can be merged as it is. It isn't added to the board.
+   `## How to adapt`, and names the pull requests that change poms without the label. Where the repository has to change
+   its code, Maven fails, which the description shows, and so do the pull request's checks: adapt the code on the
+   branch, record the checksums again, and push. Otherwise the pull request can be merged as it is. It isn't added to
+   the board.
 
    Where the pull request of an earlier release is still open, the release updates it instead: it merges `main` into
    its branch, raises it to the new version, records again, pushes without force, retitles the pull request and says in
@@ -178,11 +187,16 @@ The skill [`/release`](.agents/skills/release) starts the workflow of the reposi
 
 1. Checks that the repository has the workflow, and that the pull requests or issues you named are merged.
 2. Starts a dry run, which creates nothing, and waits for it.
-3. Shows you the version, the commit, the breaking pull requests, the notes and the pull requests it would open, and
-   waits for
-   you to confirm. A published version can't be replaced, which is why it waits for you here. Then it starts the
+3. Reads the pull requests of the dry run that aren't labelled `breaking`, and judges by the definition `/fix` uses
+   whether they are, since the label alone decides the version.
+4. Shows you the version, the commit, the breaking pull requests, those that look breaking without the label, the
+   notes and the pull requests it would open, and waits for you to confirm, or to label pull requests and start over
+   with a new dry run. A published version can't be replaced, which is why it waits for you here. Then it starts the
    workflow with that version, and waits for the release and the package.
-4. Reports the release, the package and the pull requests, or why the run failed.
+5. Reports the release, the package and the pull requests, or why the run failed.
+
+Like `/fix`, it first checks whether `main` has changes to the skill that the worktree it runs in doesn't have, as in a
+worktree made from an old commit, and if so follows the skill as it is on `main`.
 
 Outside a sandbox, the agent asks for your approval of `gh workflow run`, which this repository's
 `.claude/settings.json` and `.vibe/config.toml` leave out of the commands allowed without asking, as it starts the

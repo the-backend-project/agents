@@ -32,9 +32,10 @@
 #       secrets: inherit
 #
 # It releases the last commit of main, if a pull request other than a sync of the shared files was merged since the last
-# release and the commit's build passed, with a version that the label breaking of the pull requests decides. Then it
-# waits for maven-deploy.yml to publish the package, and opens a pull request in each repository that uses it, which
-# raises the version and records the checksums. bin/release.py does all of it, and describes it.
+# release and the commit's build passed, with a version that the label breaking of the pull requests decides, and stops
+# if the repository has no such label. Then it waits for maven-deploy.yml to publish the package, and opens a pull
+# request in each repository that uses it, which raises the version and records the checksums. bin/release.py does all
+# of it, and describes it.
 #
 # A release created with the job's token doesn't start maven-deploy.yml, and the job's token can't push to other
 # repositories, nor open pull requests there whose checks start. So the release and the pull requests are made with a
