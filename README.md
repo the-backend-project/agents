@@ -49,8 +49,10 @@ number, `N` or `#N`, means an issue of the worktree's repository, as GitHub read
 `backend#N`, for an issue of another one.
 
 A worktree made from an old commit has an old copy of the skill. So the agent first fetches `main` and, if it has
-changes to the skill that the worktree doesn't, follows the skill as it is on `main`, as `/release` does too. The agent
-then:
+commits to the skill that the worktree doesn't and the skill there differs from the worktree's, follows the skill as it
+is on `main`, as `/release` does too. Both conditions are needed: after a squash merge, the commit on `main` is never in
+the history of the branch it came from, although the skill is the same, and a branch that changes the skill itself
+differs from `main` without being behind it. The agent then:
 
 1. Assigns the issue to you (the user `gh` is logged in as) and moves it to In Progress on the board. If someone else,
    such as another agent's account, is already assigned, it asks you first. Without write access to the repository it
