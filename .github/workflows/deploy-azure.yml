@@ -13,16 +13,14 @@
 #         stack: demo
 #         maven-args: -pl :ncpeh-deploy -am
 #         tag: ${{ inputs.tag }}
-#         images: |
-#           apiImage=ncpeh-api
 #         check: bin/check-azure.sh "$STACK"
 #
 # It logs in to Azure with OpenID Connect, as the service principal that deploy-azure's bin/bootstrap-github.sh set up
 # for the GitHub environment, whose variables name it, the Pulumi backend in Azure Blob Storage and the key in Key Vault
 # which encrypts the secrets of the stack configuration. The configuration is that of the repository,
-# Pulumi.<stack>.yaml in the working directory, with the settings of the inputs images and config on top, which aren't
-# committed. Each package of images is looked up on ghcr.io at the tag of the release, the latest release of the
-# repository unless the input tag names one, and set pinned by digest.
+# Pulumi.<stack>.yaml in the working directory, with the setting release from the input tag and the settings of the
+# input config on top, which aren't committed. The program finds the images of the release itself, with Release of
+# deploy-azure, the latest release unless the setting release names one.
 name: Deploy to Azure
 
 on:
@@ -55,20 +53,15 @@ on:
         default: github
       tag:
         description: >-
-          The tag of the release whose images to deploy, or empty for the latest release of the repository
-        type: string
-        default: ''
-      images:
-        description: >-
-          The images of the release, one setting=package on each line, e.g. apiImage=ncpeh-api. Each package is looked
-          up at the tag on ghcr.io/<owner of the repository>/ and set as setting=<image>@<digest>, before config.
+          The tag of the release whose images to deploy, set as the stack setting release, which Release of
+          deploy-azure reads, or empty for the latest release whose images it finds
         type: string
         default: ''
       config:
         description: >-
           Settings of the stack for this deployment, one key=value on each line, set with pulumi config set --path after
-          those of images, which they can override, e.g. an image that isn't of the release. Not for secrets: they are
-          in the stack configuration.
+          release, which they can override, e.g. an image that isn't of the release. Not for secrets: they are in the
+          stack configuration.
         type: string
         default: ''
       check:
@@ -82,7 +75,8 @@ on:
         description: The outputs of the stack, as JSON
         value: ${{ jobs.deploy.outputs.outputs }}
       tag:
-        description: The tag of the release whose images were deployed, empty if neither tag nor images was given
+        description: >-
+          The tag of the release whose images were deployed, the stack output release, empty if the program exports none
         value: ${{ jobs.deploy.outputs.tag }}
 
 jobs:
@@ -103,7 +97,7 @@ jobs:
       packages: read
     outputs:
       outputs: ${{ steps.up.outputs.outputs }}
-      tag: ${{ steps.images.outputs.tag }}
+      tag: ${{ steps.up.outputs.tag }}
     env:
       STACK: ${{ inputs.stack }}
       PULUMI_BACKEND_URL: ${{ vars.PULUMI_BACKEND_URL }}
@@ -159,42 +153,12 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      # The deployment pulls the images it is given, which may be private packages of the repository
+      # Release of deploy-azure lists the tags of the images with this login, and the deployment pulls them, which may be
+      # private packages of the repository
       - name: Log in to ghcr.io
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Look up the images of the release
-        id: images
-        if: inputs.tag != '' || inputs.images != ''
-        run: |
-          tag=${TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "### Release \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
-          registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}
-          echo 'config<<EOF' >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$IMAGES" | while read -r line; do
-            [ -n "$line" ] || continue
-            setting=${line%%=*}
-            package=${line#*=}
-            if [ "$setting" = "$line" ] || [ -z "$setting" ] || [ -z "$package" ]; then
-              echo "::error::The line '$line' of images isn't setting=package."
-              exit 1
-            fi
-            image=$registry/$package
-            if ! manifest=$(docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest}}'); then
-              echo "::error::The package $package has no image for the tag $tag ($image:$tag)."
-              exit 1
-            fi
-            digest=$(jq -r .digest <<< "$manifest")
-            echo "$setting=$image@$digest" >> "$GITHUB_OUTPUT"
-            echo "- $setting: \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
-          done
-          echo EOF >> "$GITHUB_OUTPUT"
-        env:
-          TAG: ${{ inputs.tag }}
-          IMAGES: ${{ inputs.images }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Install Pulumi
         uses: pulumi/actions@v7
       - name: Select the stack, and set the configuration of this deployment
@@ -202,7 +166,11 @@ jobs:
         run: |
           pulumi login "$PULUMI_BACKEND_URL"
           pulumi stack select --create --secrets-provider "$PULUMI_SECRETS_PROVIDER" "$STACK"
-          printf '%s\n' "$IMAGES_CONFIG" "$CONFIG" | while IFS= read -r line; do
+          if [ -n "$TAG" ]; then
+            pulumi config set release "$TAG"
+            echo "Set release"
+          fi
+          printf '%s\n' "$CONFIG" | while IFS= read -r line; do
             [ -n "$line" ] || continue
             key=${line%%=*}
             value=${line#*=}
@@ -210,22 +178,28 @@ jobs:
             echo "Set $key"
           done
         env:
-          IMAGES_CONFIG: ${{ steps.images.outputs.config }}
+          TAG: ${{ inputs.tag }}
           CONFIG: ${{ inputs.config }}
       - name: Deploy
         id: up
         working-directory: ${{ inputs.working-directory }}
         run: |
           pulumi up --yes --skip-preview --stack "$STACK"
+          outputs=$(pulumi stack output --json --stack "$STACK")
+          tag=$(jq -r '.release // empty' <<< "$outputs")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           {
             echo 'outputs<<EOF'
-            pulumi stack output --json --stack "$STACK"
+            echo "$outputs"
             echo EOF
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Deployed $STACK"
+            if [ -n "$tag" ]; then
+              echo "Release \`$tag\`"
+            fi
             echo '```json'
-            pulumi stack output --json --stack "$STACK"
+            echo "$outputs"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check the deployment
