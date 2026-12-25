@@ -859,9 +859,6 @@ jobs:
       maven-args: -pl :ncpeh-deploy -am
       servers: github github-transport-kafka github-deploy-azure
       tag: ${{ inputs.tag }}
-      images: |
-        apiImage=ncpeh-api
-        portalImage=ncpeh-portal
       check: bin/check-azure.sh "$STACK"
 ```
 
@@ -873,20 +870,19 @@ Connect, so the repository has no Azure secrets, the Pulumi backend in Azure Blo
 that encrypts the secrets of the stack configuration.
 
 The workflow builds the program with `mvn package` and `maven-args`, with Maven set up by
-[set-up-maven](#maven-in-ci), selects the stack, creating it if it doesn't exist, sets the settings of `images` and
-`config` with `pulumi config set --path`, and runs `pulumi up`. The configuration of the stack, `Pulumi.<stack>.yaml` in
-`working-directory`, is committed, its secrets encrypted with the key, so `images` and `config` are for what differs
-between deployments, and never for secrets.
+[set-up-maven](#maven-in-ci), selects the stack, creating it if it doesn't exist, sets the stack setting `release` to
+`tag` and the settings of `config` with `pulumi config set --path`, and runs `pulumi up`. The configuration of the stack,
+`Pulumi.<stack>.yaml` in `working-directory`, is committed, its secrets encrypted with the key, so `tag` and `config`
+are for what differs between deployments, and never for secrets.
 
-`images` names the images of a release, one `setting=package` on each line. The workflow looks each package up on
-`ghcr.io/<owner of the repository>/` at the tag of the release, `tag` or, if it's empty, the latest release of the
-repository, and sets the setting to the image pinned by digest, as in
-`apiImage=ghcr.io/the-backend-project/ncpeh-api@sha256:<digest>`. It fails, naming the package, if a package has no
-image for the tag, as when a job of the release that builds an image failed. The tag and the digests are listed in the
-summary of the run, and the tag is the workflow's output `tag`. The settings of `config`, one `key=value` on each line,
-are set after them and can override them, as for an image that isn't one of the release, which the caller looks up
-itself. The stack's outputs are the workflow's output
-`outputs`, as JSON, and are listed in the summary of the run. Then `check`, if given, runs from the repository root
+The program finds the images of the release itself, with `Release` of deploy-azure (see
+[Deploying a release](https://github.com/the-backend-project/deploy-azure#deploying-a-release)): it reads the setting
+`release`, or, when `tag` is empty and the setting isn't set, takes the latest release that every image has, looks the
+images up on ghcr.io with the workflow's `docker login`, pins them by digest, and exports the release as the stack
+output `release`, which is the workflow's output `tag` and heads the summary of the run. The settings of `config`, one
+`key=value` on each line, are set after `release` and can override it, or set an image that isn't one of the release,
+which `Release` then uses as it is. The stack's outputs are the workflow's output `outputs`, as JSON, and are listed in
+the summary of the run. Then `check`, if given, runs from the repository root
 with the Azure CLI and Pulumi still logged in, and the stack in `STACK`, so that a script can check that the
 deployment answers, with the outputs and secrets of the stack. One deployment of a stack runs at a time.
 
