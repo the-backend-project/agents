@@ -450,8 +450,9 @@ and further kits can be added to it. Both agents run the same way here, with the
   test databases, which run in the sandbox's own Docker.
 - [docker-sbx/github-packages](docker-sbx/github-packages), for the repositories that read the backend's libraries
   from GitHub Packages, such as `transport-kafka`, see [Reading from GitHub Packages](#reading-from-github-packages).
-- [docker-sbx/vibe-acp](docker-sbx/vibe-acp), [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp) and
-  [docker-sbx/web](docker-sbx/web), when you want them, as described below.
+- [docker-sbx/vibe-acp](docker-sbx/vibe-acp), [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp),
+  [docker-sbx/web](docker-sbx/web) and [docker-sbx/local-model](docker-sbx/local-model), when you want them, as
+  described below.
 
 Each agent's own kit allows its own API.
 
@@ -971,3 +972,78 @@ where such instructions could do harm:
   sandbox anew.
 - A repository's kit can open more, such as the registries from which `backend`'s kit lets the agent pull images and
   run them in the sandbox's Docker, which its documentation describes.
+
+## Running Vibe offline
+
+Without a network connection, Vibe can use a model served on the host, as the sandbox can't reach the GPU. Vibe talks
+to any OpenAI-compatible server (see [Using offline models](https://docs.mistral.ai/vibe/code/cli/offline-models)), so
+the sandbox, its kits and Air's entry in `acp.json` stay as they are, with one kit more:
+[docker-sbx/local-model](docker-sbx/local-model). It allows only the server's port on the host's `localhost`, 8080, not
+every port of `localhost`, which would open IntelliJ's private MCP server too (see
+[Running the agents from an editor](#running-the-agents-from-an-editor)). It writes `~/.vibe/config.d/local-model.toml`
+in the sandbox, which Vibe reads after `~/.vibe/config.toml`, so it doesn't get in the way of the vibe-acp and
+intellij-mcp kits, which write that file. The file turns off Vibe's telemetry and update checks, adds the server as the
+provider `local`, at `http://host.docker.internal:8080/v1`, without an API key, and two models, which you switch
+between with `/model`:
+
+- `devstral-local`, the default: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. At 4 bits it
+  takes about 14 GB. It is dense, so on the M3 Pro's memory bandwidth it is slow, both in writing and in reading long
+  prompts.
+- `qwen-local`: Qwen3-Coder 30B-A3B, at 4 bits about 17 GB. With about 3B active parameters it is several times faster,
+  but likely weaker at hard work of many steps.
+
+On a Mac with 36 GB, macOS lets the GPU use about 27 GB, which is one of the models at a time, with room for its
+context. The kit gives both models a context of 32k tokens, which Vibe compacts the conversation before reaching. Load
+the models with the same length on the server, or pass another with `--kit-arg context=<tokens>`.
+
+### What to download beforehand
+
+Kits are fetched from their git URLs and images from Docker Hub when the sandbox is created, so create it while you are
+online:
+
+1. The models, here with [LM Studio](https://lmstudio.ai), whose server loads a model when a request names it. The MLX
+   builds are faster than the GGUF ones on Apple silicon. Note the ids `lms ls` shows: they go to the kit as
+   `--kit-arg devstral=<id>` and `--kit-arg qwen=<id>` if they differ from its defaults,
+   `mistralai/devstral-small-2-2512` and `qwen/qwen3-coder-30b`.
+
+    ```shell
+    lms get mistralai/devstral-small-2-2512
+    lms get qwen/qwen3-coder-30b
+    lms ls
+    ```
+
+2. The sandbox, created as in [Creating the sandbox](#creating-the-sandbox), with the kit. Vibe gets no Mistral key, as
+   it doesn't need one:
+
+    ```shell
+    local_model='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/local-model'
+    vibe_acp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-acp'
+    sbx create --name backend-vibe-local --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_acp" --kit "$local_model" sbx/vibe "$repos" "$editor_worktrees"
+    ```
+
+   Leave out the vibe-acp kit and `$editor_worktrees` for the terminal UI only. The memory is taken from the host's,
+   which the model needs too: on a Mac with 36 GB, give the sandbox no more than 8 GiB, e.g. `memory=8g`, and leave out
+   native builds.
+
+3. What the builds need, by building and testing each repository once in the sandbox, online, so that Maven's
+   repository in the sandbox has the dependencies and plugins, and the sandbox's Docker the images of the tests. Both
+   stay in the sandbox until it is removed.
+
+### Working offline
+
+Start the server on port 8080, and load the model with the context of the kit, so that the server doesn't load it with
+its own default:
+
+```shell
+lms server start --port 8080
+lms load mistralai/devstral-small-2-2512 --context-length 32768
+```
+
+Then start Vibe in the sandbox, with `sbx run --name backend-vibe-local`, or from Air, with an entry in `acp.json` as in
+[Running the agents from an editor](#running-the-agents-from-an-editor), with `backend-vibe-local` as the sandbox.
+`/model` switches to `qwen-local`, which the server loads on the first request, after unloading the other model if
+memory is short. Vibe lists its own models in `/model` too, which need the network and a Mistral key.
+
+Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
+pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
+all. Commit in the worktree, and push and open the pull request once you are online again.

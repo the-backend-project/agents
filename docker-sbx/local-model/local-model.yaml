@@ -1,0 +1,78 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: A local model for Vibe
+description: >-
+  Lets Vibe in the sandbox use models served on the host by an OpenAI-compatible server, such as LM Studio, so that it
+  works without a network connection
+
+args:
+  port:
+    default: "8080"
+    pattern: '^[0-9]+$'
+    description: The port of the model server on the host.
+  devstral:
+    default: mistralai/devstral-small-2-2512
+    pattern: '^[A-Za-z0-9._:/@-]+$'
+    description: The id under which the server serves Devstral Small 2, as its /v1/models lists it.
+  qwen:
+    default: qwen/qwen3-coder-30b
+    pattern: '^[A-Za-z0-9._:/@-]+$'
+    description: The id under which the server serves Qwen3-Coder 30B-A3B, as its /v1/models lists it.
+  context:
+    default: "32768"
+    pattern: '^[0-9]+$'
+    description: >-
+      The context length, in tokens, that the server loads the models with. Vibe compacts the conversation before it
+      gets there.
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # The model server listens on the host's localhost, which the proxy takes connections to host.docker.internal
+          # to. Only its port is allowed, not every port of localhost, which would open IntelliJ's private MCP server
+          # too (see the README on Air).
+          - localhost:${{ kit.args.port }}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      files:
+        # Vibe reads ~/.vibe/config.d/*.toml after ~/.vibe/config.toml, so this kit has a file of its own and leaves
+        # config.toml to the vibe-acp kit, which writes it, and to the intellij-mcp kit, which edits it. config.toml
+        # takes precedence, so a model chosen there with /model wins over active_model here.
+        #
+        # The provider has no api_key_env_var, as the server needs no key. Without telemetry and update checks, and
+        # with a local model, Vibe contacts nothing else (see https://docs.mistral.ai/vibe/code/cli/offline-models).
+        # Vibe still lists its own models in /model; they need the network and a Mistral key.
+        - path: /home/agent/.vibe/config.d/local-model.toml
+          content: |
+            active_model = "devstral-local"
+            enable_telemetry = false
+            enable_update_checks = false
+
+            [[providers]]
+            name = "local"
+            api_base = "http://host.docker.internal:${{ kit.args.port }}/v1"
+            api_style = "openai"
+            backend = "generic"
+
+            [[models]]
+            name = "${{ kit.args.devstral }}"
+            provider = "local"
+            alias = "devstral-local"
+            temperature = 0.2
+            input_price = 0.0
+            output_price = 0.0
+            max_context_length = ${{ kit.args.context }}
+
+            [[models]]
+            name = "${{ kit.args.qwen }}"
+            provider = "local"
+            alias = "qwen-local"
+            temperature = 0.7
+            input_price = 0.0
+            output_price = 0.0
+            max_context_length = ${{ kit.args.context }}
+          mode: "0600"
