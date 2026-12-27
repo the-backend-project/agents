@@ -994,7 +994,7 @@ is older than `~/.vibe/config.d`, where the kit could otherwise have had a file 
 
 On a Mac with 36 GB, macOS lets the GPU use about 27 GB, which is one of the models at a time, with room for its
 context. The kit makes `devstral-local` the model Vibe starts with, but keeps another `active_model` that
-`config.toml` has, such as one Vibe saved there. It gives both models a context of 32k tokens, which Vibe compacts the conversation before reaching. Load
+`config.toml` has, such as one Vibe saved there. It gives both models a context of 32k tokens, and Vibe compacts the conversation at three quarters of it. Load
 the models with the same length on the server, or pass another with `--kit-arg context=<tokens>`.
 
 ### What to download beforehand

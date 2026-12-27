@@ -23,8 +23,8 @@ args:
     default: "32768"
     pattern: '^[0-9]+$'
     description: >-
-      The context length, in tokens, that the server loads the models with. Vibe compacts the conversation before it
-      gets there.
+      The context length, in tokens, that the server loads the models with. Vibe compacts the conversation at three
+      quarters of it.
 
 capabilities:
   - type: com.docker.sandbox/network-policy@1
@@ -51,6 +51,10 @@ capabilities:
         # every start gives the same file, and the file is overwritten rather than moved, to keep its mode. The hook
         # stops at the first command that fails, so a failed awk leaves the file as it was.
         #
+        # Vibe compacts the conversation at auto_compact_threshold tokens, 200k by default in the vibe of Vibe's image,
+        # which doesn't know max_context_length, the context of a model to newer releases. The threshold is set at three
+        # quarters of the context the server loads the models with, which leaves room for the reply.
+        #
         # The provider has no api_key_env_var, as the server needs no key. Without telemetry and update checks, and
         # with a local model, Vibe contacts nothing else (see https://docs.mistral.ai/vibe/code/cli/offline-models).
         # Vibe still lists its own models in /model; they need the network and a Mistral key.
@@ -64,7 +68,8 @@ capabilities:
               active=$(awk '/^\[/ { exit } /^active_model[ \t]*=/ { line = $0 } END { print line }' "$config")
               [ -n "$active" ] || active='active_model = "devstral-local"'
               {
-                printf '%s\nenable_telemetry = false\nenable_update_checks = false\n' "$active"
+                printf '%s\nenable_telemetry = false\nenable_update_checks = false\nauto_compact_threshold = %s\n' "$active" \
+                  "$(( ${{ kit.args.context }} * 3 / 4 ))"
                 awk '
                   BEGIN { pend = "\n" }
                   function out(s) { printf "%s%s", pend, s; pend = ""; seen = 1 }
@@ -77,7 +82,7 @@ capabilities:
                   }
                   /^\[/ { flush(); intable = 1; inb = ($0 == "[[providers]]" || $0 == "[[models]]") }
                   inb { blk = blk $0 "\n"; next }
-                  !intable && /^(active_model|enable_telemetry|enable_update_checks)[ \t]*=/ { next }
+                  !intable && /^(active_model|enable_telemetry|enable_update_checks|auto_compact_threshold)[ \t]*=/ { next }
                   /^[ \t]*$/ { if (seen) pend = pend "\n"; next }
                   { out($0 "\n") }
                   END { flush() }
