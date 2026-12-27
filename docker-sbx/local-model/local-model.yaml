@@ -38,19 +38,51 @@ capabilities:
 
   - type: com.docker.sandbox/lifecycle@1
     config:
-      files:
-        # Vibe reads ~/.vibe/config.d/*.toml after ~/.vibe/config.toml, so this kit has a file of its own and leaves
-        # config.toml to the vibe-acp kit, which writes it, and to the intellij-mcp kit, which edits it. config.toml
-        # takes precedence, so a model chosen there with /model wins over active_model here.
+      startup:
+        # The settings go into ~/.vibe/config.toml, which every release of Vibe reads. ~/.vibe/config.d would let the kit
+        # have a file of its own, but the vibe of Vibe's image, the terminal UI, is older than config.d and ignores it.
+        # The vibe-acp kit writes config.toml and the intellij-mcp kit edits it, so this hook edits it at every start, as
+        # the intellij-mcp kit does, and the settings come back if the file was replaced.
+        #
+        # TOML takes a key below a table for part of that table, so the top-level keys go at the top of the file and the
+        # tables at its end. awk copies the file without those keys, the [[providers]] table named local and the
+        # [[models]] tables of that provider, and the kit's are added. An active_model that is there, e.g. one chosen
+        # with /model, is kept. Blank lines at the start of the file and at the end of a table are dropped, so that
+        # every start gives the same file, and the file is overwritten rather than moved, to keep its mode. The hook
+        # stops at the first command that fails, so a failed awk leaves the file as it was.
         #
         # The provider has no api_key_env_var, as the server needs no key. Without telemetry and update checks, and
         # with a local model, Vibe contacts nothing else (see https://docs.mistral.ai/vibe/code/cli/offline-models).
         # Vibe still lists its own models in /model; they need the network and a Mistral key.
-        - path: /home/agent/.vibe/config.d/local-model.toml
-          content: |
-            active_model = "devstral-local"
-            enable_telemetry = false
-            enable_update_checks = false
+        - command: |
+            set -e
+            bin="$HOME/.local/bin"
+            config="$HOME/.vibe/config.toml"
+            if [ -x "$bin/vibe" ] || [ -x "$bin/vibe-acp" ] || [ -x /opt/vibe-acp/vibe-acp ]; then
+              mkdir -p "$(dirname "$config")"
+              touch "$config"
+              active=$(awk '/^\[/ { exit } /^active_model[ \t]*=/ { line = $0 } END { print line }' "$config")
+              [ -n "$active" ] || active='active_model = "devstral-local"'
+              {
+                printf '%s\nenable_telemetry = false\nenable_update_checks = false\n' "$active"
+                awk '
+                  BEGIN { pend = "\n" }
+                  function out(s) { printf "%s%s", pend, s; pend = ""; seen = 1 }
+                  function flush() {
+                    if (blk != "") {
+                      sub(/\n+$/, "\n", blk)
+                      if (blk !~ /\n(name|provider) = "local"\n/) { out(blk); pend = "\n" }
+                      blk = ""
+                    }
+                  }
+                  /^\[/ { flush(); intable = 1; inb = ($0 == "[[providers]]" || $0 == "[[models]]") }
+                  inb { blk = blk $0 "\n"; next }
+                  !intable && /^(active_model|enable_telemetry|enable_update_checks)[ \t]*=/ { next }
+                  /^[ \t]*$/ { if (seen) pend = pend "\n"; next }
+                  { out($0 "\n") }
+                  END { flush() }
+                ' "$config"
+                cat <<'TOML'
 
             [[providers]]
             name = "local"
@@ -75,4 +107,8 @@ capabilities:
             input_price = 0.0
             output_price = 0.0
             max_context_length = ${{ kit.args.context }}
-          mode: "0600"
+            TOML
+              } > "$config.new"
+              cat "$config.new" > "$config"
+              rm "$config.new"
+            fi

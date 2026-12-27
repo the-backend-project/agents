@@ -980,11 +980,11 @@ to any OpenAI-compatible server (see [Using offline models](https://docs.mistral
 the sandbox, its kits and Air's entry in `acp.json` stay as they are, with one kit more:
 [docker-sbx/local-model](docker-sbx/local-model). It allows only the server's port on the host's `localhost`, 8080, not
 every port of `localhost`, which would open IntelliJ's private MCP server too (see
-[Running the agents from an editor](#running-the-agents-from-an-editor)). It writes `~/.vibe/config.d/local-model.toml`
-in the sandbox, which Vibe reads after `~/.vibe/config.toml`, so it doesn't get in the way of the vibe-acp and
-intellij-mcp kits, which write that file. The file turns off Vibe's telemetry and update checks, adds the server as the
-provider `local`, at `http://host.docker.internal:8080/v1`, without an API key, and two models, which you switch
-between with `/model`:
+[Running the agents from an editor](#running-the-agents-from-an-editor)). At every start of the sandbox it edits
+`~/.vibe/config.toml`, as the intellij-mcp kit does, leaving the settings of the other kits as they are: it turns off
+Vibe's telemetry and update checks, adds the server as the provider `local`, at `http://host.docker.internal:8080/v1`,
+without an API key, and two models, which you switch between with `/model`. The vibe in Vibe's image, the terminal UI,
+is older than `~/.vibe/config.d`, where the kit could otherwise have had a file of its own. The models:
 
 - `devstral-local`, the default: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. At 4 bits it
   takes about 14 GB. It is dense, so on the M3 Pro's memory bandwidth it is slow, both in writing and in reading long
@@ -993,7 +993,8 @@ between with `/model`:
   but likely weaker at hard work of many steps.
 
 On a Mac with 36 GB, macOS lets the GPU use about 27 GB, which is one of the models at a time, with room for its
-context. The kit gives both models a context of 32k tokens, which Vibe compacts the conversation before reaching. Load
+context. The kit makes `devstral-local` the model Vibe starts with, but keeps another `active_model` that
+`config.toml` has, such as one Vibe saved there. It gives both models a context of 32k tokens, which Vibe compacts the conversation before reaching. Load
 the models with the same length on the server, or pass another with `--kit-arg context=<tokens>`.
 
 ### What to download beforehand
