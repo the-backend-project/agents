@@ -66,7 +66,7 @@ capabilities:
               mkdir -p "$(dirname "$config")"
               touch "$config"
               active=$(awk '/^\[/ { exit } /^active_model[ \t]*=/ { line = $0 } END { print line }' "$config")
-              [ -n "$active" ] || active='active_model = "devstral-local"'
+              [ -n "$active" ] || active='active_model = "qwen-local"'
               {
                 printf '%s\nenable_telemetry = false\nenable_update_checks = false\nauto_compact_threshold = %s\n' "$active" \
                   "$(( ${{ kit.args.context }} * 3 / 4 ))"

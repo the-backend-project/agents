@@ -986,16 +986,29 @@ Vibe's telemetry and update checks, adds the server as the provider `local`, at 
 without an API key, and two models, which you switch between with `/model`. The vibe in Vibe's image, the terminal UI,
 is older than `~/.vibe/config.d`, where the kit could otherwise have had a file of its own. The models:
 
-- `devstral-local`, the default: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. At 4 bits it
-  takes about 14 GB. It is dense, so on the M3 Pro's memory bandwidth it is slow, both in writing and in reading long
-  prompts.
-- `qwen-local`: Qwen3-Coder 30B-A3B, at 4 bits about 17 GB. With about 3B active parameters it is several times faster,
-  but likely weaker at hard work of many steps.
+- `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
+  every token goes through all its weights, 14 GB at 4 bits, so it is slow on the memory bandwidth of a Mac.
+- `qwen-local`, the default: Qwen3-Coder 30B-A3B, 16 GB at 4 bits. It is a mixture of experts, with about 3B of its
+  parameters active for each token, so it is several times faster, but likely weaker at hard work of many steps.
 
-On a Mac with 36 GB, macOS lets the GPU use about 27 GB, which is one of the models at a time, with room for its
-context. The kit makes `devstral-local` the model Vibe starts with, but keeps another `active_model` that
-`config.toml` has, such as one Vibe saved there. It gives both models a context of 32k tokens, and Vibe compacts the conversation at three quarters of it. Load
-the models with the same length on the server, or pass another with `--kit-arg context=<tokens>`.
+On a MacBook Pro with an M3 Pro and 36 GB, with the models LM Studio downloads by default and a prompt of 16k tokens,
+this repository's README:
+
+| Model            | Reading the prompt | Writing     | Time to first token |
+|------------------|--------------------|-------------|---------------------|
+| `devstral-local` | 100 tokens/s       | 7 tokens/s  | 165 s               |
+| `qwen-local`     | 390 tokens/s       | 31 tokens/s | 41 s                |
+
+Vibe sends its instructions and tools, about 5k tokens, at the start of every session, and the whole conversation
+again after it compacts it. The server reuses what it has read when a request starts the same way as the one before,
+so the turns in between only pay for what is new. With Devstral, the first answer of a session takes about a minute,
+and one after a compaction several minutes, against some 15 seconds and one minute with Qwen. Switch to
+`devstral-local` with `/model` for what Qwen doesn't manage.
+
+macOS lets the GPU use about 27 GB of the 36, which is one of the models at a time, with room for its context. The kit
+makes `qwen-local` the model Vibe starts with, but keeps another `active_model` that `config.toml` has, such as one
+Vibe saved there. It gives both models a context of 32k tokens, and Vibe compacts the conversation at three quarters of
+it. Load the models with the same length on the server, or pass another with `--kit-arg context=<tokens>`.
 
 ### What to download beforehand
 
@@ -1037,12 +1050,12 @@ its own default:
 
 ```shell
 lms server start --port 8080
-lms load mistralai/devstral-small-2-2512 --context-length 32768
+lms load qwen/qwen3-coder-30b --context-length 32768
 ```
 
 Then start Vibe in the sandbox, with `sbx run --name backend-vibe-local`, or from Air, with an entry in `acp.json` as in
 [Running the agents from an editor](#running-the-agents-from-an-editor), with `backend-vibe-local` as the sandbox.
-`/model` switches to `qwen-local`, which the server loads on the first request, after unloading the other model if
+`/model` switches to `devstral-local`, which the server loads on the first request, after unloading the other model if
 memory is short. Vibe lists its own models in `/model` too, which need the network and a Mistral key.
 
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
