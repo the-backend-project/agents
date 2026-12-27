@@ -55,9 +55,12 @@ capabilities:
         # which doesn't know max_context_length, the context of a model to newer releases. The threshold is set at three
         # quarters of the context the server loads the models with, which leaves room for the reply.
         #
-        # The provider has no api_key_env_var, as the server needs no key. Without telemetry and update checks, and
-        # with a local model, Vibe contacts nothing else (see https://docs.mistral.ai/vibe/code/cli/offline-models).
-        # Vibe still lists its own models in /model; they need the network and a Mistral key.
+        # The provider has no api_key_env_var, as the server needs no key. Vibe's image gives Vibe the proxy's stand-in
+        # for a Mistral key all the same, so the hook turns off what Vibe would fetch from Mistral with it: telemetry,
+        # update checks, the connectors of the Mistral account, which vibe-acp loads at start and which fail with 401,
+        # and the model catalog. Vibe's own models are left out of /model, as the sandbox has no Mistral key, and so is
+        # the monitoring of the session's pull requests, which needs GitHub. Releases of Vibe that don't know a key
+        # ignore it.
         - command: |
             set -e
             bin="$HOME/.local/bin"
@@ -67,8 +70,14 @@ capabilities:
               touch "$config"
               active=$(awk '/^\[/ { exit } /^active_model[ \t]*=/ { line = $0 } END { print line }' "$config")
               [ -n "$active" ] || active='active_model = "qwen-local"'
+              off='enable_telemetry = false
+            enable_update_checks = false
+            enable_connectors = false
+            enable_model_catalog = false
+            enable_builtin_models = false
+            enable_pr_monitoring = false'
               {
-                printf '%s\nenable_telemetry = false\nenable_update_checks = false\nauto_compact_threshold = %s\n' "$active" \
+                printf '%s\n%s\nauto_compact_threshold = %s\n' "$active" "$off" \
                   "$(( ${{ kit.args.context }} * 3 / 4 ))"
                 awk '
                   BEGIN { pend = "\n" }
@@ -82,7 +91,7 @@ capabilities:
                   }
                   /^\[/ { flush(); intable = 1; inb = ($0 == "[[providers]]" || $0 == "[[models]]") }
                   inb { blk = blk $0 "\n"; next }
-                  !intable && /^(active_model|enable_telemetry|enable_update_checks|auto_compact_threshold)[ \t]*=/ { next }
+                  !intable && /^(active_model|auto_compact_threshold|enable_(telemetry|update_checks|connectors|model_catalog|builtin_models|pr_monitoring))[ \t]*=/ { next }
                   /^[ \t]*$/ { if (seen) pend = pend "\n"; next }
                   { out($0 "\n") }
                   END { flush() }

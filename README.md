@@ -981,10 +981,12 @@ the sandbox, its kits and Air's entry in `acp.json` stay as they are, with one k
 [docker-sbx/local-model](docker-sbx/local-model). It allows only the server's port on the host's `localhost`, 8080, not
 every port of `localhost`, which would open IntelliJ's private MCP server too (see
 [Running the agents from an editor](#running-the-agents-from-an-editor)). At every start of the sandbox it edits
-`~/.vibe/config.toml`, as the intellij-mcp kit does, leaving the settings of the other kits as they are: it turns off
-Vibe's telemetry and update checks, adds the server as the provider `local`, at `http://host.docker.internal:8080/v1`,
-without an API key, and two models, which you switch between with `/model`. The vibe in Vibe's image, the terminal UI,
-is older than `~/.vibe/config.d`, where the kit could otherwise have had a file of its own. The models:
+`~/.vibe/config.toml`, as the intellij-mcp kit does, leaving the settings of the other kits as they are. It adds the
+server as the provider `local`, at `http://host.docker.internal:8080/v1`, without an API key, and two models, which you
+switch between with `/model`. It turns off what Vibe would fetch from Mistral, which the sandbox has no key for, such as
+telemetry, update checks, the model catalog and the connectors of a Mistral account, which `vibe-acp` would otherwise
+load at start and fail with `HTTP 401`. The vibe in Vibe's image, the terminal UI, is older than `~/.vibe/config.d`,
+where the kit could otherwise have had a file of its own. The models:
 
 - `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
   every token goes through all its weights, 14 GB at 4 bits, so it is slow on the memory bandwidth of a Mac.
@@ -1053,10 +1055,13 @@ lms server start --port 8080
 lms load qwen/qwen3-coder-30b --context-length 32768
 ```
 
+`lms ps` shows the models that are loaded. Loading one that is already loaded loads it a second time, which LM Studio
+refuses, as both don't fit in memory, with `insufficient system resources`; `lms unload --all` starts afresh.
+
 Then start Vibe in the sandbox, with `sbx run --name backend-vibe-local`, or from Air, with an entry in `acp.json` as in
 [Running the agents from an editor](#running-the-agents-from-an-editor), with `backend-vibe-local` as the sandbox.
 `/model` switches to `devstral-local`, which the server loads on the first request, after unloading the other model if
-memory is short. Vibe lists its own models in `/model` too, which need the network and a Mistral key.
+memory is short. `/model` lists only these two: the kit leaves out Vibe's own models, which need a Mistral key.
 
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
