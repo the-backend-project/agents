@@ -985,8 +985,9 @@ every port of `localhost`, which would open IntelliJ's private MCP server too (s
 server as the provider `local`, at `http://host.docker.internal:8080/v1`, without an API key, and two models, which you
 switch between with `/model`. It turns off what Vibe would fetch from Mistral, which the sandbox has no key for, such as
 telemetry, update checks, the model catalog and the connectors of a Mistral account, which `vibe-acp` would otherwise
-load at start and fail with `HTTP 401`. The vibe in Vibe's image, the terminal UI, is older than `~/.vibe/config.d`,
-where the kit could otherwise have had a file of its own. The models:
+load at start and fail with `HTTP 401`. It also turns off the titles Vibe has the model write for its sessions, as that
+request pushes the session's prompt out of the server's cache (see below). The vibe in Vibe's image, the terminal UI, is
+older than `~/.vibe/config.d`, where the kit could otherwise have had a file of its own. The models:
 
 - `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
   every token goes through all its weights, 14 GB at 4 bits, so it is slow on the memory bandwidth of a Mac.
@@ -1005,7 +1006,8 @@ Vibe sends its instructions and tools at the start of every request: about 5k to
 twice that from `vibe-acp`, which Air uses. The server reuses what it has read when a request starts the same way as
 the one before, so a tool call within a turn only pays for what is new, and the whole conversation is read again only
 after Vibe compacts it. From Air with Qwen, a session's first message took about 50 seconds before Vibe ran its first
-tool, a later message about 30, and each tool call within a turn a few seconds. With Devstral, everything takes about
+tool, and each tool call within a turn a few seconds. The second message took about 30 seconds, as Vibe had asked the
+model for the session's title in between, which the server read instead of the session's prompt. With Devstral, everything takes about
 four times as long. That is enough for small, well-defined tasks while you are offline, not for the work the hosted
 models do. Switch to `devstral-local` with `/model` for what Qwen doesn't manage.
 

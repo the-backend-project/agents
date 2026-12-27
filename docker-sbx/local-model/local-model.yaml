@@ -46,7 +46,8 @@ capabilities:
         #
         # TOML takes a key below a table for part of that table, so the top-level keys go at the top of the file and the
         # tables at its end. awk copies the file without those keys, the [[providers]] table named local and the
-        # [[models]] tables of that provider, and the kit's are added. An active_model that is there, e.g. one chosen
+        # [[models]] tables of that provider, and the kit's are added. generate_titles goes into a [session_logging]
+        # table the file has, or one of the kit's at the end. An active_model that is there, e.g. one chosen
         # with /model, is kept. Blank lines at the start of the file and at the end of a table are dropped, so that
         # every start gives the same file, and the file is overwritten rather than moved, to keep its mode. The hook
         # stops at the first command that fails, so a failed awk leaves the file as it was.
@@ -54,6 +55,11 @@ capabilities:
         # Vibe compacts the conversation at auto_compact_threshold tokens, 200k by default in the vibe of Vibe's image,
         # which doesn't know max_context_length, the context of a model to newer releases. The threshold is set at three
         # quarters of the context the server loads the models with, which leaves room for the reply.
+        #
+        # Vibe names a session with a request of its own to the model, which the server reads instead of the session's
+        # prompt, so the next request has to read that whole prompt again: half a minute with Qwen. generate_titles is
+        # turned off in [session_logging], which keeps the other settings of that table, and Vibe names the session
+        # after its first message instead.
         #
         # The provider has no api_key_env_var, as the server needs no key. Vibe's image gives Vibe the proxy's stand-in
         # for a Mistral key all the same, so the hook turns off what Vibe would fetch from Mistral with it: telemetry,
@@ -85,16 +91,23 @@ capabilities:
                   function flush() {
                     if (blk != "") {
                       sub(/\n+$/, "\n", blk)
-                      if (blk !~ /\n(name|provider) = "local"\n/) { out(blk); pend = "\n" }
+                      if (kind == "logging") {
+                        if (blk != "[session_logging]\n") { out(blk "generate_titles = false\n"); pend = "\n"; titles = 1 }
+                      } else if (blk !~ /\n(name|provider) = "local"\n/) { out(blk); pend = "\n" }
                       blk = ""
                     }
                   }
-                  /^\[/ { flush(); intable = 1; inb = ($0 == "[[providers]]" || $0 == "[[models]]") }
+                  /^\[/ {
+                    flush(); intable = 1
+                    kind = $0 == "[session_logging]" ? "logging" : $0 == "[[providers]]" || $0 == "[[models]]" ? "local" : ""
+                    inb = kind != ""
+                  }
+                  inb && kind == "logging" && /^generate_titles[ \t]*=/ { next }
                   inb { blk = blk $0 "\n"; next }
                   !intable && /^(active_model|auto_compact_threshold|enable_(telemetry|update_checks|connectors|model_catalog|builtin_models|pr_monitoring))[ \t]*=/ { next }
                   /^[ \t]*$/ { if (seen) pend = pend "\n"; next }
                   { out($0 "\n") }
-                  END { flush() }
+                  END { flush(); if (!titles) { pend = "\n"; out("[session_logging]\ngenerate_titles = false\n") } }
                 ' "$config"
                 cat <<'TOML'
 
