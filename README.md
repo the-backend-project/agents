@@ -1003,13 +1003,13 @@ this repository's README:
 | `qwen-local`     | 390 tokens/s       | 31 tokens/s | 41 s                |
 
 Vibe sends its instructions and tools at the start of every request: about 5k tokens from the terminal UI, and about
-twice that from `vibe-acp`, which Air uses. The server reuses what it has read when a request starts the same way as
-the one before, so a tool call within a turn only pays for what is new, and the whole conversation is read again only
-after Vibe compacts it. From Air with Qwen, a session's first message took about 50 seconds before Vibe ran its first
-tool, and each tool call within a turn a few seconds. The second message took about 30 seconds, as Vibe had asked the
-model for the session's title in between, which the server read instead of the session's prompt. With Devstral, everything takes about
-four times as long. That is enough for small, well-defined tasks while you are offline, not for the work the hosted
-models do. Switch to `devstral-local` with `/model` for what Qwen doesn't manage.
+twice that from `vibe-acp`, which Air uses. The server reuses what it has read when a request starts the same way as the
+one before, so a tool call within a turn only pays for what is new, and the whole conversation is read again only after
+Vibe compacts it. From Air with Qwen, a session's first message took about 50 seconds before Vibe ran its first tool,
+and each tool call within a turn a few seconds. The second message took about 30 seconds, as Vibe had asked the model
+for the session's title in between, which the server read instead of the session's prompt. With Devstral, everything
+takes about four times as long. That is enough for small, well-defined tasks while you are offline, not for the work the
+hosted models do. Switch to `devstral-local` with `/model` for what Qwen doesn't manage.
 
 macOS lets the GPU use about 27 GB of the 36, which is one of the models at a time, with room for its context. The kit
 makes `qwen-local` the model Vibe starts with, but keeps another `active_model` that `config.toml` has, such as one
