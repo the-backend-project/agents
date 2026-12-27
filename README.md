@@ -1066,7 +1066,8 @@ refuses, as both don't fit in memory, with `insufficient system resources`; `lms
 Then start Vibe in the sandbox, with `sbx run --name backend-vibe-local`, or from Air, with an entry in `acp.json` as in
 [Running the agents from an editor](#running-the-agents-from-an-editor), with `backend-vibe-local` as the sandbox.
 `/model` switches to `devstral-local`, which the server loads on the first request, after unloading the other model if
-memory is short. `/model` lists only these two: the kit leaves out Vibe's own models, which need a Mistral key.
+memory is short. From Air, `/model` lists only these two, as the kit leaves out Vibe's own models, which need a Mistral
+key. The older vibe of the terminal UI lists them all the same.
 
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
