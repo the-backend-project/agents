@@ -1001,11 +1001,13 @@ this repository's README:
 | `devstral-local` | 100 tokens/s       | 7 tokens/s  | 165 s               |
 | `qwen-local`     | 390 tokens/s       | 31 tokens/s | 41 s                |
 
-Vibe sends its instructions and tools, about 5k tokens, at the start of every session, and the whole conversation
-again after it compacts it. The server reuses what it has read when a request starts the same way as the one before,
-so the turns in between only pay for what is new. With Devstral, the first answer of a session takes about a minute,
-and one after a compaction several minutes, against some 15 seconds and one minute with Qwen. Switch to
-`devstral-local` with `/model` for what Qwen doesn't manage.
+Vibe sends its instructions and tools at the start of every request: about 5k tokens from the terminal UI, and about
+twice that from `vibe-acp`, which Air uses. The server reuses what it has read when a request starts the same way as
+the one before, so a tool call within a turn only pays for what is new, and the whole conversation is read again only
+after Vibe compacts it. From Air with Qwen, a session's first message took about 50 seconds before Vibe ran its first
+tool, a later message about 30, and each tool call within a turn a few seconds. With Devstral, everything takes about
+four times as long. That is enough for small, well-defined tasks while you are offline, not for the work the hosted
+models do. Switch to `devstral-local` with `/model` for what Qwen doesn't manage.
 
 macOS lets the GPU use about 27 GB of the 36, which is one of the models at a time, with room for its context. The kit
 makes `qwen-local` the model Vibe starts with, but keeps another `active_model` that `config.toml` has, such as one
