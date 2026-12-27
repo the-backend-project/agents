@@ -985,8 +985,9 @@ every port of `localhost`, which would open IntelliJ's private MCP server too (s
 server as the provider `local`, at `http://host.docker.internal:8080/v1`, without an API key, and two models, which you
 switch between with `/model`. It turns off what Vibe would fetch from Mistral, which the sandbox has no key for, such as
 telemetry, update checks, the model catalog and the connectors of a Mistral account, which `vibe-acp` would otherwise
-load at start and fail with `HTTP 401`. It also turns off the titles Vibe has the model write for its sessions, as that
-request pushes the session's prompt out of the server's cache (see below). The vibe in Vibe's image, the terminal UI, is
+load at start and fail with `HTTP 401`. It also turns off the titles Vibe has the model write for its sessions: LM
+Studio keeps only the last prompt it read, and the request for a title pushed out the session's, so the next message
+read it all again, half a minute with Qwen instead of a few seconds. The vibe in Vibe's image, the terminal UI, is
 older than `~/.vibe/config.d`, where the kit could otherwise have had a file of its own. The models:
 
 - `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
@@ -1004,12 +1005,12 @@ On a MacBook Pro with an M3 Pro and 36 GB, with the 4-bit MLX builds that LM Stu
 
 Vibe sends its instructions and tools at the start of every request: about 5k tokens from the terminal UI, and about
 twice that from `vibe-acp`, which Air uses. The server reuses what it has read when a request starts the same way as the
-one before, so a tool call within a turn only pays for what is new, and the whole conversation is read again only after
-Vibe compacts it. From Air with Qwen, a session's first message took about 50 seconds before Vibe ran its first tool,
-and each tool call within a turn a few seconds. The second message took about 30 seconds, as Vibe had asked the model
-for the session's title in between, which the server read instead of the session's prompt. With Devstral, everything
-takes about four times as long. That is enough for small, well-defined tasks while you are offline, not for the work the
-hosted models do. Switch to `devstral-local` with `/model` for what Qwen doesn't manage.
+one before, so later requests only pay for what is new, and the whole conversation is read again only after Vibe
+compacts it. From Air with Qwen, a session's first message took one to one and a half minutes before Vibe ran its first
+tool. After that, each request took about 5 seconds, so a message that runs one command and answers took about 10. With
+Devstral, everything takes about four times as long. That is enough for small, well-defined tasks while you are
+offline, not for the work the hosted models do. Switch to `devstral-local` with `/model` for what Qwen doesn't
+manage.
 
 macOS lets the GPU use about 27 GB of the 36, which is one of the models at a time, with room for its context. The kit
 makes `qwen-local` the model Vibe starts with, but keeps another `active_model` that `config.toml` has, such as one
