@@ -994,8 +994,8 @@ older than `~/.vibe/config.d`, where the kit could otherwise have had a file of 
 - `qwen-local`, the default: Qwen3-Coder 30B-A3B, 16 GB at 4 bits. It is a mixture of experts, with about 3B of its
   parameters active for each token, so it is several times faster, but likely weaker at hard work of many steps.
 
-On a MacBook Pro with an M3 Pro and 36 GB, with the models LM Studio downloads by default and a prompt of 16k tokens,
-this repository's README:
+On a MacBook Pro with an M3 Pro and 36 GB, with the 4-bit MLX builds that LM Studio downloads by default and a prompt of
+16k tokens, this repository's README:
 
 | Model            | Reading the prompt | Writing     | Time to first token |
 |------------------|--------------------|-------------|---------------------|
@@ -1021,8 +1021,8 @@ it. Load the models with the same length on the server, or pass another with `--
 Kits are fetched from their git URLs and images from Docker Hub when the sandbox is created, so create it while you are
 online:
 
-1. The models, here with [LM Studio](https://lmstudio.ai), whose server loads a model when a request names it. The MLX
-   builds are faster than the GGUF ones on Apple silicon. Note the ids `lms ls` shows: they go to the kit as
+1. The models, here with [LM Studio](https://lmstudio.ai), whose server loads a model when a request names it. On a Mac
+   it downloads the MLX builds, made for Apple silicon. Note the ids `lms ls` shows: they go to the kit as
    `--kit-arg devstral=<id>` and `--kit-arg qwen=<id>` if they differ from its defaults,
    `mistralai/devstral-small-2-2512` and `qwen/qwen3-coder-30b`.
 
