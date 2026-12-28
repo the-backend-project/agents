@@ -975,20 +975,22 @@ where such instructions could do harm:
 
 ## Running Vibe offline
 
-Without a network connection, Vibe can use a model served on the host, as the sandbox can't reach the GPU. Vibe talks
-to any OpenAI-compatible server (see [Using offline models](https://docs.mistral.ai/vibe/code/cli/offline-models)), so
-the sandbox, its kits and Air's entry in `acp.json` stay as they are, with one kit more:
+Without a network connection, Vibe can use a model served on the host, as the sandbox can't reach the GPU. Vibe talks to
+any OpenAI-compatible server (see [Using offline models](https://docs.mistral.ai/vibe/code/cli/offline-models)), so the
+sandbox, its kits and Air's entry in `acp.json` stay as they are, with one kit more:
 [docker-sbx/local-model](docker-sbx/local-model). It allows only the server's port on the host's `localhost`, 8080, not
 every port of `localhost`, which would open IntelliJ's private MCP server too (see
 [Running the agents from an editor](#running-the-agents-from-an-editor)). At every start of the sandbox it edits
 `~/.vibe/config.toml`, as the intellij-mcp kit does, leaving the settings of the other kits as they are. It adds the
 server as the provider `local`, at `http://host.docker.internal:8080/v1`, without an API key, and two models, which you
-switch between with `/model`. It turns off what Vibe would fetch from Mistral, which the sandbox has no key for, such as
-telemetry, update checks, the model catalog and the connectors of a Mistral account, which `vibe-acp` would otherwise
-load at start and fail with `HTTP 401`. It also turns off the titles Vibe has the model write for its sessions: LM
-Studio keeps only the last prompt it read, and the request for a title pushed out the session's, so the next message
-read it all again, half a minute with Qwen instead of a few seconds. The vibe in Vibe's image, the terminal UI, is
-older than `~/.vibe/config.d`, where the kit could otherwise have had a file of its own. The models:
+switch between with `/model`. It turns off what it can of what Vibe fetches from Mistral, which the sandbox has no key
+for: telemetry, update checks, the model catalog and the connectors of a Mistral account, which `vibe-acp` would
+otherwise load at start and fail with `HTTP 401`. The terminal UI still connects to `api.mistral.ai`, `chat.mistral.ai`
+and `console.mistral.ai`, as `sbx policy log backend-vibe-local` shows, which fails offline without stopping it. It also
+turns off the titles Vibe has the model write for its sessions: LM Studio keeps only the last prompt it read, and the
+request for a title pushed out the session's, so the next message read it all again, half a minute with Qwen instead of
+a few seconds. The vibe in Vibe's image, the terminal UI, is older than `~/.vibe/config.d`, where the kit could
+otherwise have had a file of its own. The models:
 
 - `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
   every token goes through all its weights, 14 GB at 4 bits, so it is slow on the memory bandwidth of a Mac.
@@ -1069,6 +1071,12 @@ Then start Vibe in the sandbox, with `sbx run --name backend-vibe-local`, or fro
 memory is short. From Air, `/model` lists only these two, as the kit leaves out Vibe's own models. The older vibe of the
 terminal UI lists them all the same: Mistral Medium, which needs a Mistral key, and "Devstral (local)", which looks for
 a server on the sandbox's own `localhost`, not the host's. Neither works in the sandbox.
+
+Both the terminal UI and Air work with the Wi-Fi off. From Air, Qwen sometimes fails at a task it managed before, as
+`vibe-acp` has the model write TypeScript that calls Vibe's tools, and Qwen guesses at them instead of looking them up
+first, as Vibe tells it to: it calls functions that don't exist, or reads fields the result doesn't have, such as an
+exit code from `tools.file_system.bash`, which returns only `stdout` and `stderr`, and then takes a command that worked
+for one that failed. Ask again in a new session, or use the terminal UI, whose tools the model calls directly.
 
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
