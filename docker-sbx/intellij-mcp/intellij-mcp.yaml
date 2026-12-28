@@ -25,8 +25,8 @@ capabilities:
     config:
       startup:
         # The server is added to the user configuration of whichever agent the sandbox has, at every start, so it comes
-        # back if the configuration was replaced, e.g. by the vibe-acp kit, which writes Vibe's config.toml. Startup
-        # hooks run as the agent's user, whose home is $HOME, so the configuration stays the agent's.
+        # back if the configuration was replaced. Startup hooks run as the agent's user, whose home is $HOME, so the
+        # configuration stays the agent's.
         #
         # Claude Code keeps its own state in ~/.claude.json too, so the server is added with Claude Code's command
         # rather than by writing the file. Removing it first makes the URL the kit's again.
@@ -45,7 +45,7 @@ capabilities:
               "$bin/claude" mcp remove --scope user intellij > /dev/null 2>&1 || true
               "$bin/claude" mcp add --scope user --transport http intellij "$url" > /dev/null
             fi
-            if [ -x "$bin/vibe" ] || [ -x "$bin/vibe-acp" ] || [ -x /opt/vibe-acp/vibe-acp ]; then
+            if [ -x "$bin/vibe" ]; then
               mkdir -p "$(dirname "$vibe_config")"
               touch "$vibe_config"
               awk '

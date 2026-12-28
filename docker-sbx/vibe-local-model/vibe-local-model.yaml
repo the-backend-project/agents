@@ -1,0 +1,89 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: A local model for Vibe
+description: >-
+  Lets Vibe in the sandbox use models served on the host by an OpenAI-compatible server, such as LM Studio, next to
+  Mistral's, so that it works without a network connection
+
+args:
+  port:
+    default: "8080"
+    pattern: '^[0-9]+$'
+    description: The port of the model server on the host.
+  devstral:
+    default: mistralai/devstral-small-2-2512
+    pattern: '^[A-Za-z0-9._:/@-]+$'
+    description: The id under which the server serves Devstral Small 2, as its /v1/models lists it.
+  qwen:
+    default: qwen/qwen3-coder-30b
+    pattern: '^[A-Za-z0-9._:/@-]+$'
+    description: The id under which the server serves Qwen3-Coder 30B-A3B, as its /v1/models lists it.
+  context:
+    default: "32768"
+    pattern: '^[0-9]+$'
+    description: The context length, in tokens, that the server loads the models with.
+  compact:
+    default: "24576"
+    pattern: '^[0-9]+$'
+    description: >-
+      The tokens at which Vibe compacts the conversation, below the context to leave room for the reply: three quarters
+      of it by default.
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # The model server listens on the host's localhost, which the proxy takes connections to host.docker.internal
+          # to. Only its port is allowed, not every port of localhost, which would open IntelliJ's private MCP server
+          # too (see the README on Air).
+          - localhost:${{ kit.args.port }}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      files:
+        # Vibe reads the files in ~/.vibe/config.d next to config.toml, so the kit has a file of its own, and the
+        # settings of the other kits and those Vibe saves, such as the model chosen with /model, stay in config.toml.
+        # The models come next to Mistral's, for when the sandbox is online, and Vibe starts with the model it started
+        # with before.
+        #
+        # The provider has no api_key_env_var, as the server needs no key. Offline, Vibe starts all the same, but the
+        # connectors of the Mistral account, which it loads at start, fail with a message, so they are turned off.
+        #
+        # Vibe names a session with a request of its own to the model, which the server reads instead of the session's
+        # prompt, so the next request has to read that whole prompt again: half a minute with Qwen. generate_titles is
+        # turned off, and Vibe names the session after its first message instead.
+        - path: /home/agent/.vibe/config.d/local-model.toml
+          mode: "0600"
+          content: |
+            enable_connectors = false
+
+            [session_logging]
+            generate_titles = false
+
+            [[providers]]
+            name = "local"
+            api_base = "http://host.docker.internal:${{ kit.args.port }}/v1"
+            api_style = "openai"
+            backend = "generic"
+
+            [[models]]
+            name = "${{ kit.args.devstral }}"
+            provider = "local"
+            alias = "devstral-local"
+            temperature = 0.2
+            input_price = 0.0
+            output_price = 0.0
+            max_context_length = ${{ kit.args.context }}
+            auto_compact_threshold = ${{ kit.args.compact }}
+
+            [[models]]
+            name = "${{ kit.args.qwen }}"
+            provider = "local"
+            alias = "qwen-local"
+            temperature = 0.7
+            input_price = 0.0
+            output_price = 0.0
+            max_context_length = ${{ kit.args.context }}
+            auto_compact_threshold = ${{ kit.args.compact }}
