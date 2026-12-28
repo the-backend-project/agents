@@ -1,7 +1,7 @@
 # Adds Vibe's ACP server in the release that JetBrains Air uses, so that an editor can talk to Vibe in the sandbox with
-# the same version as outside it. Vibe's image has an older vibe-acp in ~/.local/bin, which comes first on the PATH, so
-# this one is started by its full path, /opt/vibe-acp/vibe-acp. The release is unpacked in a build stage and copied
-# into an empty stage, so the kit adds only it.
+# the same version as outside it. The Vibe kit's release has a vibe-acp of its own in ~/.local/bin, which comes first on
+# the PATH, so this one is started by its full path, /opt/vibe-acp/vibe-acp. The release is unpacked in a build stage
+# and copied into an empty stage, so the kit adds only it.
 FROM debian:trixie-slim AS build
 ARG TARGETARCH
 ARG VIBE_VERSION=3.1.4

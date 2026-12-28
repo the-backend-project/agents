@@ -3,8 +3,8 @@ schemaVersion: "3"
 kind: mixin
 displayName: A local model for Vibe
 description: >-
-  Lets Vibe in the sandbox use models served on the host by an OpenAI-compatible server, such as LM Studio, so that it
-  works without a network connection
+  Lets Vibe in the sandbox use models served on the host by an OpenAI-compatible server, such as LM Studio, next to
+  Mistral's, so that it works without a network connection
 
 args:
   port:
@@ -40,32 +40,30 @@ capabilities:
     config:
       startup:
         # The settings go into ~/.vibe/config.toml, which every release of Vibe reads. ~/.vibe/config.d would let the kit
-        # have a file of its own, but the vibe of Vibe's image, the terminal UI, is older than config.d and ignores it.
-        # The vibe-acp kit writes config.toml and the intellij-mcp kit edits it, so this hook edits it at every start, as
+        # have a file of its own, but the vibe-acp that Air uses, 3.1.4, ignores it. The vibe-acp kit writes config.toml and the intellij-mcp kit edits it, so this hook edits it at every start, as
         # the intellij-mcp kit does, and the settings come back if the file was replaced.
         #
         # TOML takes a key below a table for part of that table, so the top-level keys go at the top of the file and the
         # tables at its end. awk copies the file without those keys, the [[providers]] table named local and the
         # [[models]] tables of that provider, and the kit's are added. generate_titles goes into a [session_logging]
-        # table the file has, or one of the kit's at the end. An active_model that is there, e.g. one chosen
-        # with /model, is kept. Blank lines at the start of the file and at the end of a table are dropped, so that
+        # table the file has, or one of the kit's at the end. The kit leaves active_model alone, so Vibe starts with
+        # Mistral's model, or with the one last chosen with /model, which Vibe saves there. Blank lines at the start of the file and at the end of a table are dropped, so that
         # every start gives the same file, and the file is overwritten rather than moved, to keep its mode. The hook
         # stops at the first command that fails, so a failed awk leaves the file as it was.
         #
-        # Vibe compacts the conversation at auto_compact_threshold tokens, 200k by default in the vibe of Vibe's image,
-        # which doesn't know max_context_length, the context of a model to newer releases. The threshold is set at three
-        # quarters of the context the server loads the models with, which leaves room for the reply.
+        # Each model gets the context the server loads it with, and an auto_compact_threshold at three quarters of it,
+        # which leaves room for the reply, so that Vibe compacts the conversation before the server cuts it off.
         #
         # Vibe names a session with a request of its own to the model, which the server reads instead of the session's
         # prompt, so the next request has to read that whole prompt again: half a minute with Qwen. generate_titles is
         # turned off in [session_logging], which keeps the other settings of that table, and Vibe names the session
         # after its first message instead.
         #
-        # The provider has no api_key_env_var, as the server needs no key. Vibe's image gives Vibe the proxy's stand-in
-        # for a Mistral key all the same, so the hook turns off what Vibe would fetch from Mistral with it: telemetry,
-        # update checks, the connectors of the Mistral account, which vibe-acp loads at start and which fail with 401,
-        # and the model catalog. Vibe's own models are left out of /model, as the sandbox has no Mistral key, and so is
-        # the monitoring of the session's pull requests, which needs GitHub. Releases of Vibe that don't know a key
+        # The provider has no api_key_env_var, as the server needs no key. Mistral's models stay in /model, for when the
+        # sandbox is online. Offline, Vibe starts all the same, but the connectors of the Mistral account, which Vibe
+        # loads at start, fail with a message, so they are turned off, as are telemetry and update checks. The keys
+        # that the kit's earlier releases set, which hid Mistral's models, are taken out of the file, which keeps them
+        # on the ~/.vibe volume of Vibe's kit when the sandbox is created again. Releases of Vibe that don't know a key
         # ignore it.
         - command: |
             set -e
@@ -74,17 +72,9 @@ capabilities:
             if [ -x "$bin/vibe" ] || [ -x "$bin/vibe-acp" ] || [ -x /opt/vibe-acp/vibe-acp ]; then
               mkdir -p "$(dirname "$config")"
               touch "$config"
-              active=$(awk '/^\[/ { exit } /^active_model[ \t]*=/ { line = $0 } END { print line }' "$config")
-              [ -n "$active" ] || active='active_model = "qwen-local"'
-              off='enable_telemetry = false
-            enable_update_checks = false
-            enable_connectors = false
-            enable_model_catalog = false
-            enable_builtin_models = false
-            enable_pr_monitoring = false'
+              threshold=$(( ${{ kit.args.context }} * 3 / 4 ))
               {
-                printf '%s\n%s\nauto_compact_threshold = %s\n' "$active" "$off" \
-                  "$(( ${{ kit.args.context }} * 3 / 4 ))"
+                printf 'enable_telemetry = false\nenable_update_checks = false\nenable_connectors = false\n'
                 awk '
                   BEGIN { pend = "\n" }
                   function out(s) { printf "%s%s", pend, s; pend = ""; seen = 1 }
@@ -104,12 +94,12 @@ capabilities:
                   }
                   inb && kind == "logging" && /^generate_titles[ \t]*=/ { next }
                   inb { blk = blk $0 "\n"; next }
-                  !intable && /^(active_model|auto_compact_threshold|enable_(telemetry|update_checks|connectors|model_catalog|builtin_models|pr_monitoring))[ \t]*=/ { next }
+                  !intable && /^(auto_compact_threshold|enable_(telemetry|update_checks|connectors|model_catalog|builtin_models|pr_monitoring))[ \t]*=/ { next }
                   /^[ \t]*$/ { if (seen) pend = pend "\n"; next }
                   { out($0 "\n") }
                   END { flush(); if (!titles) { pend = "\n"; out("[session_logging]\ngenerate_titles = false\n") } }
                 ' "$config"
-                cat <<'TOML'
+                cat <<TOML
 
             [[providers]]
             name = "local"
@@ -125,6 +115,7 @@ capabilities:
             input_price = 0.0
             output_price = 0.0
             max_context_length = ${{ kit.args.context }}
+            auto_compact_threshold = $threshold
 
             [[models]]
             name = "${{ kit.args.qwen }}"
@@ -134,6 +125,7 @@ capabilities:
             input_price = 0.0
             output_price = 0.0
             max_context_length = ${{ kit.args.context }}
+            auto_compact_threshold = $threshold
             TOML
               } > "$config.new"
               cat "$config.new" > "$config"

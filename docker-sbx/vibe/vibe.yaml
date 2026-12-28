@@ -1,0 +1,89 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+# Docker's kit for Vibe, sbx/vibe, with the release of Vibe pinned here: sbx/vibe pins one too, which Docker moves by
+# hand. To move to a new release, set the default of version to the latest on https://pypi.org/project/mistral-vibe.
+# The vibe-acp kit adds the vibe-acp that Air uses, which is a release of its own.
+displayName: Mistral Vibe
+description: Mistral AI's coding agent, in the release this kit pins, with its API key injected by the sandbox proxy
+licenses: [Apache-2.0]
+kind: workload
+
+args:
+  agent:
+    default: auto-approve
+    description: >-
+      The agent Vibe starts with: a builtin one (ask, plan, accept-edits, auto-approve) or one of ~/.vibe/agents.
+    pattern: '^[A-Za-z0-9_-]+$'
+    env: VIBE_AGENT
+  version:
+    default: "3.2.9"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: The release of Vibe to install, from PyPI.
+    buildArg: VIBE_VERSION
+
+capabilities:
+  # The host starts the agent, with the user the image declares.
+  - type: com.docker.sandbox/sbx@1
+
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # Mistral's API, for the models.
+          - api.mistral.ai
+          # Vibe's own server, where it also reads the organization's settings at start.
+          - chat.mistral.ai
+          # The account and its plan, and the sign-in in a browser.
+          - console.mistral.ai
+          # Experiments, which Vibe only reads with telemetry on, which the image turns off.
+          - experiments.mistral.services
+
+  # The proxy puts the Mistral key into the requests to Mistral, and Vibe only sees a stand-in. Without a key bound on
+  # the host, Vibe starts all the same and asks for one, or works with local models only (see the vibe-local-model
+  # kit).
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Mistral API key (https://console.mistral.ai/api-keys)
+    config:
+      service: mistral
+      phase: runtime
+      apiKey:
+        name: MISTRAL_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: api.mistral.ai, header: Authorization, format: "Bearer %s"}
+          - {domain: chat.mistral.ai, header: Authorization, format: "Bearer %s"}
+          - {domain: console.mistral.ai, header: Authorization, format: "Bearer %s"}
+
+  # Vibe's settings, sessions and logs stay when a sandbox of the same name is created again.
+  - type: com.docker.sandbox/volume@1
+    description: Vibe's settings, sessions and logs
+    config: {path: /home/agent/.vibe, size: 1g}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        # The volume is mounted as root's, so it is given back to the agent's user at every start.
+        - command: [sh, -c, "mkdir -p /home/agent/.vibe && chown agent:agent /home/agent/.vibe"]
+          user: "0"
+          description: Give ~/.vibe back to the agent's user
+
+  # sbx's agent sessions run Vibe without its terminal UI.
+  - type: com.docker.sandbox/agent-sessions@1
+    description: Run Vibe without its terminal UI
+    config:
+      prompt: ["-p", "{{.Prompt}}"]
+
+  # Vibe reads ~/.vibe/AGENTS.md next to the AGENTS.md of the project.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: AGENTS.md
+      directory: /home/agent/.vibe
+      content: |
+        ## Sandbox
+
+        You are running inside a Docker sandbox (sbx). The working directory is the user's project, mounted from the
+        host.
+
+        MISTRAL_API_KEY holds a stand-in, not the real key: the sandbox proxy puts the real one into the requests to
+        Mistral. Don't read, print or change it.
