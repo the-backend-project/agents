@@ -451,8 +451,8 @@ and further kits can be added to it. Both agents run the same way here, with the
 - [docker-sbx/github-packages](docker-sbx/github-packages), for the repositories that read the backend's libraries
   from GitHub Packages, such as `transport-kafka`, see [Reading from GitHub Packages](#reading-from-github-packages).
 - [docker-sbx/vibe-acp](docker-sbx/vibe-acp), [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp),
-  [docker-sbx/web](docker-sbx/web) and [docker-sbx/local-model](docker-sbx/local-model), when you want them, as
-  described below.
+  [docker-sbx/web](docker-sbx/web) and [docker-sbx/vibe-local-model](docker-sbx/vibe-local-model), when you want them,
+  as described below.
 
 Each agent's own kit allows its own API.
 
@@ -978,8 +978,8 @@ where such instructions could do harm:
 Without a network connection, Vibe can use a model served on the host, as the sandbox can't reach the GPU. Vibe talks to
 any OpenAI-compatible server (see [Using offline models](https://docs.mistral.ai/vibe/code/cli/offline-models)), so the
 sandbox, its kits and Air's entry in `acp.json` stay as they are, with one kit more:
-[docker-sbx/local-model](docker-sbx/local-model). It allows only the server's port on the host's `localhost`, 8080, not
-every port of `localhost`, which would open IntelliJ's private MCP server too (see
+[docker-sbx/vibe-local-model](docker-sbx/vibe-local-model). It allows only the server's port on the host's `localhost`,
+8080, not every port of `localhost`, which would open IntelliJ's private MCP server too (see
 [Running the agents from an editor](#running-the-agents-from-an-editor)). At every start of the sandbox it edits
 `~/.vibe/config.toml`, as the intellij-mcp kit does, leaving the settings of the other kits as they are. It adds the
 server as the provider `local`, at `http://host.docker.internal:8080/v1`, without an API key, and two models, which you
@@ -1039,9 +1039,9 @@ online:
    it doesn't need one:
 
     ```shell
-    local_model='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/local-model'
+    vibe_local_model='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-local-model'
     vibe_acp='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-acp'
-    sbx create --name backend-vibe-local --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_acp" --kit "$local_model" sbx/vibe "$repos" "$editor_worktrees"
+    sbx create --name backend-vibe-local --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_acp" --kit "$vibe_local_model" sbx/vibe "$repos" "$editor_worktrees"
     ```
 
    Leave out the vibe-acp kit and `$editor_worktrees` for the terminal UI only. The memory is taken from the host's,
