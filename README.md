@@ -12,8 +12,9 @@ This repository holds what the agents need in every repository of the organizati
 - The [kits](#sandboxing) for running the agents in a Docker Sandbox, in [docker-sbx](docker-sbx):
   [base](docker-sbx/base), which every sandbox has, [github-packages](docker-sbx/github-packages), for the
   repositories that build on the backend's libraries, [vibe](docker-sbx/vibe), which Vibe's sandboxes are created
-  from, and [intellij-mcp](docker-sbx/intellij-mcp), [web](docker-sbx/web) and
-  [vibe-local-model](docker-sbx/vibe-local-model), which you add when you want them.
+  from, and [intellij-mcp](docker-sbx/intellij-mcp), [web](docker-sbx/web),
+  [vibe-local-model](docker-sbx/vibe-local-model) and [claude-local-model](docker-sbx/claude-local-model), which you
+  add when you want them.
 - The [settings, rulesets and labels](#repository-settings-and-rulesets) that every repository of the organization
   has, in [repositories](repositories), with the script that sets a repository up and the workflow that checks them
   all.
@@ -455,8 +456,9 @@ the default of its arg `version`, which a pull request moves to the latest on
   test databases, which run in the sandbox's own Docker.
 - [docker-sbx/github-packages](docker-sbx/github-packages), for the repositories that read the backend's libraries
   from GitHub Packages, such as `transport-kafka`, see [Reading from GitHub Packages](#reading-from-github-packages).
-- [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp), [docker-sbx/web](docker-sbx/web) and
-  [docker-sbx/vibe-local-model](docker-sbx/vibe-local-model), when you want them, as described below.
+- [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp), [docker-sbx/web](docker-sbx/web),
+  [docker-sbx/vibe-local-model](docker-sbx/vibe-local-model) and
+  [docker-sbx/claude-local-model](docker-sbx/claude-local-model), when you want them, as described below.
 
 Each agent's own kit allows its own API.
 
@@ -1082,3 +1084,59 @@ command that worked for one that failed. Ask again in a new session.
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
 all. Commit in the worktree, and push and open the pull request once you are online again.
+
+## Running Claude Code offline
+
+Without a network connection, Claude Code can use a model served on the host, as the sandbox can't reach the GPU.
+Since 0.4.1, [LM Studio](https://lmstudio.ai) serves an Anthropic-compatible `/v1/messages` API, which Claude Code
+speaks when its base URL points at it (see LM Studio's [guide for Claude Code](https://lmstudio.ai/docs/integrations/claude-code));
+llama.cpp and Ollama serve the same API. Add the kit [docker-sbx/claude-local-model](docker-sbx/claude-local-model)
+when you create Claude Code's sandbox, next to the kits above:
+
+```shell
+claude_local_model='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/claude-local-model'
+sbx create --name backend-claude --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$claude_local_model" --kit sbx/claude-acp claude "$repos" "$editor_worktrees"
+```
+
+Leave out `$editor_worktrees` for the terminal UI only, and `sbx/claude-acp` for a sandbox without Air. A sandbox's
+kits are fixed when it is created, so remove one created without the kit with `sbx rm` first. The models, their
+speeds on a Mac and what to download beforehand are the same as for [Vibe](#running-vibe-offline), and so is what
+doesn't work offline: `gh`, pushing, the GitHub steps of `/fix`, and `/release`. What differs is the prompt: Claude
+Code's instructions and tool definitions are larger than Vibe's, so a session's first message has more to read
+before the server can answer.
+
+The kit allows only the server's port on the host's `localhost`, 8080, not every port of `localhost`, which would open
+IntelliJ's private MCP server too (see [Running the agents from an editor](#running-the-agents-from-an-editor)).
+Anthropic's hosts stay allowed, as the rules of the kits add up, so the same sandbox reaches both: while you are
+online, use Anthropic's models by starting Claude Code without the kit's variables, in the terminal with
+`sbx exec backend-claude env -u ANTHROPIC_BASE_URL -u ANTHROPIC_MODEL -u ANTHROPIC_DEFAULT_HAIKU_MODEL claude`, and
+from Air with the same `env -u …` in the entry's command in `acp.json`. The proxy still adds the real key to the
+requests to `api.anthropic.com`, whatever token the sandbox sends.
+
+The kit exports its args into the sandbox's environment, so every start of Claude Code sees them, in the terminal UI
+with `sbx run --name backend-claude` as well as in Air's `claude-agent-acp`, which `sbx exec` starts:
+`ANTHROPIC_BASE_URL` at `http://host.docker.internal:8080`, `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL`
+both at `qwen/qwen3-coder-30b`, `ANTHROPIC_AUTH_TOKEN` at `lmstudio`, which the server needs no key for and ignores,
+and `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. The model ids are the ones the server lists in its `/v1/models`: pass others
+with `--kit-arg model=<id>` and `--kit-arg haiku=<id>`, and another port with `--kit-arg port=<port>` together with
+`--kit-arg url=http://host.docker.internal:<port>`. The small model is pointed at the server too, so that Claude
+Code's small, fast requests, such as session titles, work offline as well. As #62 found for Vibe, LM Studio keeps
+only the last prompt it read, so such a request between two of a session's messages pushes the session's prompt out,
+and the next message reads it all again.
+
+The kit also removes the `apiKeyHelper` that the `claude` kit seeds into `~/.claude/settings.json`, which prints
+`proxy-managed` and takes precedence over `ANTHROPIC_AUTH_TOKEN`, so that the token of the environment is the one
+sent; the server ignores it either way.
+
+Load the model with at least 64k of context, so that the conversation has room next to Claude Code's prompt and tools,
+and the server tells Claude Code the length it loaded, which Claude Code shows in its context indicator:
+
+```shell
+lms server start --port 8080
+lms load qwen/qwen3-coder-30b --context-length 65536
+```
+
+Then start Claude Code in the sandbox as always, with `sbx run --name backend-claude` or from Air.
+
+Known risk: there are reports of LM Studio's `/v1/messages` breaking with Qwen models after 0.4.19
+([lmstudio-bug-tracker#2164](https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2164)).

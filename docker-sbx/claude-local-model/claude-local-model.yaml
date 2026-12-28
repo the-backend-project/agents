@@ -1,0 +1,76 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: A local model for Claude Code
+description: >-
+  Lets Claude Code in the sandbox use a model served on the host by an Anthropic-compatible server, such as LM Studio,
+  next to Anthropic's, so that it works without a network connection
+
+args:
+  port:
+    default: "8080"
+    pattern: '^[0-9]+$'
+    description: The port of the model server on the host. Pass url too when you change it.
+  url:
+    default: "http://host.docker.internal:8080"
+    pattern: '^http://host\.docker\.internal:[0-9]+$'
+    description: The base URL of the model server, without a path, exported as ANTHROPIC_BASE_URL.
+    env: ANTHROPIC_BASE_URL
+  model:
+    default: qwen/qwen3-coder-30b
+    pattern: '^[A-Za-z0-9._:/@-]+$'
+    description: >-
+      The id under which the server serves the model, as its /v1/models lists it, exported as ANTHROPIC_MODEL.
+    env: ANTHROPIC_MODEL
+  haiku:
+    default: qwen/qwen3-coder-30b
+    pattern: '^[A-Za-z0-9._:/@-]+$'
+    description: >-
+      The model for Claude Code's small, fast requests, such as session titles, exported as
+      ANTHROPIC_DEFAULT_HAIKU_MODEL. Point it at the server too, so that those requests work offline as well.
+    env: ANTHROPIC_DEFAULT_HAIKU_MODEL
+  token:
+    default: lmstudio
+    pattern: '^[A-Za-z0-9._-]+$'
+    description: >-
+      The token exported as ANTHROPIC_AUTH_TOKEN. The server needs no key and ignores it, so any value works.
+    env: ANTHROPIC_AUTH_TOKEN
+  attribution:
+    default: "0"
+    pattern: '^[01]$'
+    description: >-
+      Exported as CLAUDE_CODE_ATTRIBUTION_HEADER: 0 keeps Claude Code from sending its attribution header to the
+      local server.
+    env: CLAUDE_CODE_ATTRIBUTION_HEADER
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # The model server listens on the host's localhost, which the proxy takes connections to host.docker.internal
+          # to. Only its port is allowed, not every port of localhost, which would open IntelliJ's private MCP server
+          # too (see the README on Air). Anthropic's hosts stay allowed, as the rules of the kits add up, so the same
+          # sandbox reaches both.
+          - localhost:${{ kit.args.port }}
+
+  # The args above land in the container's environment, so every start of Claude Code sees them, in the terminal UI
+  # with sbx run as well as in Air's claude-agent-acp, which sbx exec starts.
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        # The claude kit seeds ~/.claude/settings.json with an apiKeyHelper that prints "proxy-managed", which takes
+        # precedence over ANTHROPIC_AUTH_TOKEN, so the token this kit exports would never be sent. The hook removes the
+        # helper at every start, as the image's settings may come back, so that the environment rules. jq writes to a
+        # new file, which is copied over the settings rather than moved, to keep the file's mode, so a failed jq
+        # leaves the settings as they were, as the base kit's hook does. The server ignores the token either way, and
+        # the proxy still adds the real key to the requests to api.anthropic.com, so Anthropic's models keep working
+        # in the same sandbox. Vibe's image has no Claude Code, and the hook does nothing there.
+        - command: |
+            set -e
+            settings="$HOME/.claude/settings.json"
+            if [ -x "$HOME/.local/bin/claude" ] && [ -s "$settings" ]; then
+              jq 'del(.apiKeyHelper)' "$settings" > "$settings.new"
+              cat "$settings.new" > "$settings"
+              rm "$settings.new"
+            fi
