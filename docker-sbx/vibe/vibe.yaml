@@ -2,7 +2,7 @@
 schemaVersion: "3"
 # Docker's kit for Vibe, sbx/vibe, with the release of Vibe pinned here: sbx/vibe pins one too, which Docker moves by
 # hand. To move to a new release, set the default of version to the latest on https://pypi.org/project/mistral-vibe.
-# The vibe-acp kit adds the vibe-acp that Air uses, which is a release of its own.
+# The release has both the terminal UI, vibe, and the ACP server that editors start, vibe-acp.
 displayName: Mistral Vibe
 description: Mistral AI's coding agent, in the release this kit pins, with its API key injected by the sandbox proxy
 licenses: [Apache-2.0]
@@ -12,9 +12,11 @@ args:
   agent:
     default: auto-approve
     description: >-
-      The agent Vibe starts with: a builtin one (ask, plan, accept-edits, auto-approve) or one of ~/.vibe/agents.
+      The agent Vibe starts with, in the terminal UI and over ACP: a builtin one (ask, plan, accept-edits,
+      auto-approve) or one of ~/.vibe/agents. Vibe reads it as its setting default_agent, as vibe-acp has no option
+      for it.
     pattern: '^[A-Za-z0-9_-]+$'
-    env: VIBE_AGENT
+    env: VIBE_DEFAULT_AGENT
   version:
     default: "3.2.9"
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'

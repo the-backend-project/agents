@@ -29,15 +29,16 @@ LABEL com.docker.sandboxes.start-docker="true"
 LABEL com.docker.sandboxes.flavor="vibe"
 LABEL com.docker.sandboxes.base="${BASE_IMAGE}"
 
-# Vibe maps VIBE_<SETTING> onto its settings: no telemetry, and no update of itself, so that the sandbox runs the
-# release of the kit. git never waits for a password.
+# Vibe maps VIBE_<SETTING> onto its settings: no telemetry, no update of itself, so that the sandbox runs the release
+# of the kit, and the agent auto-approve, also for vibe-acp, which has no option for it. The sandbox is what limits
+# Vibe. The kit's arg agent sets another. git never waits for a password.
 ENV VIBE_ENABLE_TELEMETRY=false \
     VIBE_ENABLE_AUTO_UPDATE=false \
+    VIBE_DEFAULT_AGENT=auto-approve \
     GIT_TERMINAL_PROMPT=0
 
 WORKDIR /home/agent
 
-# The workspace is the user's own, so Vibe trusts it, and the sandbox is what limits Vibe, so it starts with the agent
-# of the kit's arg agent, auto-approve unless it is set. sbx appends the arguments of an agent session, which "$@"
-# puts after the options.
-ENTRYPOINT ["sh", "-c", "exec vibe --trust --agent \"${VIBE_AGENT:-auto-approve}\" \"$@\"", "vibe"]
+# The workspace is the user's own, so Vibe trusts it. sbx appends the arguments of an agent session, which "$@" puts
+# after the option.
+ENTRYPOINT ["sh", "-c", "exec vibe --trust \"$@\"", "vibe"]
