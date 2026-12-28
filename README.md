@@ -983,7 +983,8 @@ Without a network connection, Vibe can use a model served on the host, as the sa
 any OpenAI-compatible server (see [Using offline models](https://docs.mistral.ai/vibe/code/cli/offline-models)), so
 Vibe's sandbox and Air's entry in `acp.json` stay as they are, with one kit more:
 [docker-sbx/vibe-local-model](docker-sbx/vibe-local-model). The same sandbox then has both Mistral's models, while you
-are online, and the local ones, and you switch between them with `/model`.
+are online, and the local ones, and you switch between them in Air's model menu below the prompt, or with `/model`
+in the terminal UI.
 
 The kit allows only the server's port on the host's `localhost`, 8080, not every port of `localhost`, which would open
 IntelliJ's private MCP server too (see [Running the agents from an editor](#running-the-agents-from-an-editor)). It
@@ -1014,13 +1015,13 @@ conversation is read again only after Vibe compacts it. From Air with Qwen, a se
 and a half minutes before Vibe ran its first tool. After that, each request took about 5 seconds, so a message that
 runs one command and answers took about 10. With Devstral, everything takes about four times as long. That is enough
 for small, well-defined tasks while you are offline, not for the work the hosted models do. Switch to
-`devstral-local` with `/model` for what Qwen doesn't manage.
+`devstral-local` for what Qwen doesn't manage.
 
 macOS lets the GPU use about 27 GB of the 36, which is one of the models at a time, with room for its context. The kit
-leaves the model Vibe starts with as it is: Mistral's, or the one last chosen with `/model`, which Vibe saves in
-`config.toml`. It gives both models a context of 32k tokens, and Vibe compacts the conversation at 24k, three
-quarters of it. Load the models with the same length on the server, or pass others with `--kit-arg context=<tokens>`
-and `--kit-arg compact=<tokens>`.
+leaves the model Vibe starts with as it is: Mistral's, or the one last chosen, which Vibe saves in `config.toml`. It
+gives both models a context of 32k tokens, and Vibe compacts the conversation at 24k, three quarters of it. Load the
+models with the same length on the server, or pass others with `--kit-arg context=<tokens>` and
+`--kit-arg compact=<tokens>`.
 
 ### What to download beforehand
 
@@ -1068,8 +1069,9 @@ lms load qwen/qwen3-coder-30b --context-length 32768
 refuses, as both don't fit in memory, with `insufficient system resources`; `lms unload --all` starts afresh.
 
 Then start Vibe in the sandbox as always, with `sbx run --name backend-vibe` or from Air, and switch to `qwen-local`
-with `/model`. Vibe keeps it as the model it starts with, so switch back to one of Mistral's when you are online again.
-`devstral-local` is loaded by the server on the first request, after it unloads the other model if memory is short.
+in Air's model menu or with `/model`. Vibe keeps it as the model it starts with, so switch back to one of Mistral's
+when you are online again. `devstral-local` is loaded by the server on the first request, after it unloads the other
+model if memory is short.
 
 Both the terminal UI and Air work with the Wi-Fi off, but Qwen sometimes fails at a task it managed before. Vibe has
 the model write TypeScript that calls Vibe's tools, in the terminal UI as from Air, and Qwen guesses at them instead of
