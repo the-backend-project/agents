@@ -574,7 +574,12 @@ sbx create --name backend-claude --page-size 4k --memory "$memory" --kit "$base"
 
 **Mistral Vibe:** the Vibe kit's release has Vibe's server, `vibe-acp`, next to the terminal UI, so the sandbox
 needs no kit more, only the editor's worktree directory. The kit makes `auto-approve` Vibe's default agent, also for
-`vibe-acp`, which has no option for it.
+`vibe-acp`, which has no option for it. Vibe reads a project's skills, its `.vibe/config.toml`, with the commands it
+runs without asking, and its hooks only in a folder it trusts. The terminal UI trusts the folder it starts in, but
+`vibe-acp` has no option for that either, so the kit trusts the directories given to `sbx create`, `repos` and the
+editor's worktree directory, at every start, in `~/.vibe/trusted_folders.toml`. A worktree the editor creates
+in them later is trusted with them. Without that, a session the editor starts has none of the repository's skills,
+and `/fix` is unknown.
 
 ```shell
 sbx create --name backend-vibe --page-size 4k --memory "$memory" --kit "$base" --kit "$java" "$vibe" "$repos" "$editor_worktrees"
@@ -1068,6 +1073,11 @@ lms load qwen/qwen3-coder-30b --context-length 32768
 `lms ps` shows the models that are loaded. Loading one that is already loaded loads it a second time, which LM Studio
 refuses, as both don't fit in memory, with `insufficient system resources`; `lms unload --all` starts afresh.
 
+A model the server loads by itself, on a request that names it after the model was unloaded or LM Studio restarted,
+gets LM Studio's default context of 4096 tokens, which Vibe's first request doesn't fit in. The server then sends an
+error instead of a reply, which Vibe doesn't read and fails with `'str' object has no attribute 'pop'`. So set the
+context length in the settings of each model as well, under My Models in LM Studio, to 32768 or what you gave the kit.
+
 Then start Vibe in the sandbox as always, with `sbx run --name backend-vibe` or from Air, and switch to `qwen-local`
 in Air's model menu or with `/model`. Vibe keeps it as the model it starts with, so switch back to one of Mistral's
 when you are online again. `devstral-local` is loaded by the server on the first request, after it unloads the other
@@ -1082,3 +1092,34 @@ command that worked for one that failed. Ask again in a new session.
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
 all. Commit in the worktree, and push and open the pull request once you are online again.
+
+### With llama-server instead of LM Studio
+
+[llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` is an OpenAI-compatible server too, without an
+app, which runs on the GPU of a Mac with Metal. Started without a model, it serves the models of a preset file, each
+under the name of its section, and loads one when a request names it, as LM Studio does, but always with the context
+the file gives it. With the kit's ids as the names of the sections, the kit works with it without `--kit-arg`. It reads
+GGUF files, not the MLX builds that LM Studio downloads, so the speeds above don't hold for it.
+
+```shell
+brew install llama.cpp
+cat > ~/llama-models.ini <<'EOF'
+version = 1
+
+[*]
+c = 32768
+
+[mistralai/devstral-small-2-2512]
+hf-repo = unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF:Q4_K_M
+
+[qwen/qwen3-coder-30b]
+hf-repo = unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Q4_K_M
+EOF
+llama-server --models-preset ~/llama-models.ini --models-max 1 --port 8080
+```
+
+`c` is the context, 32768 as the kit's: change both together. `--models-max 1` keeps one model loaded at a time, as
+both don't fit in the GPU's memory, so that the server unloads one to load the other. Its default port is another, so
+`--port 8080` is needed. It downloads a model from Hugging Face the first time a request names it, so use each model
+once while you are online. Offline, add `--offline`, so that it takes the files it downloaded without asking Hugging
+Face first.

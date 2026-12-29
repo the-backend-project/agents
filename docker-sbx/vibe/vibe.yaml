@@ -69,6 +69,43 @@ capabilities:
         - command: [sh, -c, "mkdir -p /home/agent/.vibe && chown agent:agent /home/agent/.vibe"]
           user: "0"
           description: Give ~/.vibe back to the agent's user
+        # Vibe reads a project's skills, its .vibe/config.toml and its hooks only in a folder it trusts. The terminal UI
+        # trusts the folder it starts in, with the option --trust of the image's entrypoint, but vibe-acp has no such
+        # option, so a session an editor starts would have none of the repository's skills. The workspaces given to
+        # sbx create are the user's own, as for the terminal UI, so each of them is added to
+        # ~/.vibe/trusted_folders.toml, and a folder in them, such as a worktree the editor creates later, takes their
+        # decision.
+        #
+        # sbx gives a hook only the first workspace, as WORKSPACE_DIR, which is always trusted. The others are mounted
+        # at the path they have on the host, in the same way as the first, so they are the mounts in /proc/mounts with
+        # its source and type; the mounts in the agent's home, such as Claude Code's skills store, are left out. If the
+        # first workspace isn't a mount of its own, as in a sandbox created with --clone, the others can't be told
+        # from the rest, and the hook fails with a message. The directories are added with Vibe's own code, in the Python of the
+        # release uv installed, which takes the file's lock and keeps the decisions already in it.
+        - command: |
+            "$HOME/.local/share/uv/tools/mistral-vibe/bin/python" -c '
+            import os, re, sys
+            from pathlib import Path
+            from vibe.core.trusted_folders import trusted_folders_manager
+            home = Path.home()
+            first = Path(os.environ["WORKSPACE_DIR"]).resolve()
+            mounts = []
+            with open("/proc/mounts") as lines:
+                for line in lines:
+                    source, target, kind = line.split()[:3]
+                    # /proc/mounts writes a space in a path as \040, and a tab, a newline and a backslash likewise.
+                    target = Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), target))
+                    mounts.append((source, kind, target))
+            trusted_folders_manager.add_trusted(first)
+            workspace = next(((source, kind) for source, kind, target in mounts if target == first), None)
+            if workspace is None:
+                sys.exit(f"{first} is not a mount: only it is trusted, not the other workspaces")
+            for source, kind, target in mounts:
+                if (source, kind) == workspace and not target.is_relative_to(home):
+                    trusted_folders_manager.add_trusted(target)
+            '
+          env: [WORKSPACE_DIR]
+          description: Trust the workspaces
 
   # sbx's agent sessions run Vibe without its terminal UI.
   - type: com.docker.sandbox/agent-sessions@1
