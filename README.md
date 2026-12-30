@@ -1028,8 +1028,14 @@ leaves the model Vibe starts with as it is: Mistral's, or the one last chosen, w
 gives both models a context of 64k tokens, and Vibe compacts the conversation at 48k, three quarters of it. With 32k,
 Vibe compacted at 24k, which left about 8k for the conversation: in a `/fix` session, nearly every request came after a
 compaction, Qwen lost what it had just read and read it again, and each compaction made the server read 5 to 6k tokens
-anew. 64k of context takes about 6 GB on top of Qwen's 16 GB, and 10 GB on top of Devstral's 14. Load the models with
-the same length on the server, or pass others with `--kit-arg context=<tokens>` and `--kit-arg compact=<tokens>`.
+anew. Load the models with the same length on the server, or pass others with `--kit-arg context=<tokens>` and
+`--kit-arg compact=<tokens>`.
+
+For a `/fix`, use [llama-server](#with-llama-server-instead-of-lm-studio) rather than LM Studio. A `/fix` starts with
+about 30k tokens: Vibe's instructions and tools, and the skill. LM Studio's MLX build of Qwen grew to 28 GB reading
+them, even freshly loaded, more than the GPU may use next to IntelliJ and the sandboxes, and failed with the GPU out of
+memory (see [Working offline](#working-offline)). llama-server sets aside the memory for the whole context when it
+loads the model, and takes 20.5 GB with Qwen and 64k, which stays the same however long the session.
 
 The kit's settings are in `config.d`, which Vibe reads before `config.toml`, so a `[[models]]` entry in `config.toml`
 with the alias `qwen-local` or `devstral-local`, from trying settings by hand, replaces the kit's. Remove it from
@@ -1084,9 +1090,10 @@ lms load qwen/qwen3-coder-30b --context-length 65536 --parallel 1
 `lms ps` shows the models that are loaded. Loading one that is already loaded loads it a second time, which LM Studio
 refuses, as both don't fit in memory, with `insufficient system resources`; `lms unload --all` starts afresh.
 
-LM Studio keeps the prompts it has read in memory, so after a long session the GPU can run out of memory with a small
-request: the server's log has `kIOGPUCommandBufferCallbackErrorOutOfMemory`, and Vibe fails with
-`'str' object has no attribute 'pop'`. Load the model again, with `lms unload --all` and `lms load` as above.
+LM Studio's memory grows with the prompts it reads, so with a long prompt, or after a long session, the GPU can run out
+of memory: the server's log has `kIOGPUCommandBufferCallbackErrorOutOfMemory`, and Vibe fails with
+`'str' object has no attribute 'pop'`. Loading the model again, with `lms unload --all` and `lms load` as above, helps
+after a long session, but not with the 30k tokens a `/fix` starts with: use llama-server for that.
 
 A model the server loads by itself, on a request that names it after the model was unloaded or LM Studio restarted,
 gets LM Studio's default context of 4096 tokens, which Vibe's first request doesn't fit in. The server then sends an
@@ -1124,11 +1131,13 @@ all. Commit in the worktree, and push and open the pull request once you are onl
 
 ### With llama-server instead of LM Studio
 
-[llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` is an OpenAI-compatible server too, without an
-app, which runs on the GPU of a Mac with Metal. Started without a model, it serves the models of a preset file, each
-under the name of its section, and loads one when a request names it, as LM Studio does, but always with the context
-the file gives it. With the kit's ids as the names of the sections, the kit works with it without `--kit-arg`. It reads
-GGUF files, not the MLX builds that LM Studio downloads, so the speeds above don't hold for it.
+[llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` is an OpenAI-compatible server too, without an app,
+which runs on the GPU of a Mac with Metal. Started without a model, it serves the models of a preset file, each under
+the name of its section, and loads one when a request names it, as LM Studio does, but always with the context the file
+gives it. With the kit's ids as the names of the sections, the kit works with it without `--kit-arg`. It reads GGUF
+files, not the MLX builds that LM Studio downloads. It is slower than LM Studio, but its memory doesn't grow: on the
+same Mac, Qwen read a prompt of 26k tokens at 240 tokens/s and wrote 23 tokens/s, and took 20.5 GB, 17 for the model and
+3.5 for 64k of context. The three commands of the agent Local's test took 56 seconds, as with LM Studio.
 
 ```shell
 brew install llama.cpp
@@ -1137,6 +1146,11 @@ version = 1
 
 [*]
 c = 65536
+parallel = 1
+flash-attn = on
+cache-type-k = q8_0
+cache-type-v = q8_0
+cache-ram = 0
 
 [mistralai/devstral-small-2-2512]
 hf-repo = unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF:Q4_K_M
@@ -1147,8 +1161,13 @@ EOF
 llama-server --models-preset ~/llama-models.ini --models-max 1 --port 8080
 ```
 
-`c` is the context, 65536 as the kit's: change both together. `--models-max 1` keeps one model loaded at a time, as
-both don't fit in the GPU's memory, so that the server unloads one to load the other. Its default port is another, so
-`--port 8080` is needed. It downloads a model from Hugging Face the first time a request names it, so use each model
-once while you are online. Offline, add `--offline`, so that it takes the files it downloaded without asking Hugging
-Face first.
+`c` is the context, 65536 as the kit's: change both together. `parallel = 1` gives the context to one session: by
+default the server makes several slots and shares the context between them. `cache-type-k` and `cache-type-v` keep the
+context at 8 bits, which halves its memory, 3.5 GB in all with Qwen and 64k instead of 6.4, and was as fast as 16 bits;
+it needs `flash-attn`. `cache-ram = 0` turns off the copies of earlier prompts that the server otherwise keeps in up to
+8 GB of the Mac's memory: with one session, the start that requests share is already in the context. `--models-max 1`
+keeps one model loaded at a time, as both don't fit in the GPU's memory, so that the server unloads one to load the
+other. Its default port is another, so `--port 8080` is needed. It downloads a model from Hugging Face the first time a
+request names it, so use each model once while you are online. Offline, add `--offline`, so that it takes the files it
+downloaded without asking Hugging Face first. The server runs until it is stopped, and LM Studio's server has to be
+stopped first, as both use port 8080: `lms server stop`.
