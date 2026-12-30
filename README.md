@@ -1152,11 +1152,11 @@ cache-type-k = q8_0
 cache-type-v = q8_0
 cache-ram = 0
 
-[mistralai/devstral-small-2-2512]
-hf-repo = unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF:Q4_K_M
-
 [qwen/qwen3-coder-30b]
 hf-repo = unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Q4_K_M
+
+[mistralai/devstral-small-2-2512]
+hf-repo = unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF:Q4_K_M
 EOF
 llama-server --models-preset ~/llama-models.ini --models-max 1 --port 8080
 ```
@@ -1171,3 +1171,25 @@ other. Its default port is another, so `--port 8080` is needed. It downloads a m
 request names it, so use each model once while you are online. Offline, add `--offline`, so that it takes the files it
 downloaded without asking Hugging Face first. The server runs until it is stopped, and LM Studio's server has to be
 stopped first, as both use port 8080: `lms server stop`.
+
+Devstral needs a chat template of its own. The one in its GGUF file refuses a conversation with two user messages in a
+row, which Vibe sends after it compacts the context, and when you write to it while it works: the server answers with
+an error 500, and the session fails once Vibe has retried for some minutes. Once the server has downloaded and loaded
+Devstral, make a copy of its template without that check, have the preset use it, and start the server again:
+
+```shell
+mkdir -p ~/llama-templates
+curl -s 'localhost:8080/props?model=mistralai/devstral-small-2-2512' | jq -r .chat_template |
+  sed '/Checks for alternating/,/endfor/d' > ~/llama-templates/devstral-small-2.jinja
+echo "chat-template-file = $HOME/llama-templates/devstral-small-2.jinja" >> ~/llama-models.ini
+pkill -f 'llama-server --models-preset'
+llama-server --models-preset ~/llama-models.ini --models-max 1 --port 8080
+```
+
+The `echo` adds the line to the section of Devstral, which is the last in the file. Check that the template file isn't
+empty first: `curl` gets nothing while the server is still loading the model. Devstral is dense, so it is slower than
+Qwen, which only uses 3B of its parameters for each token: it read prompts at about 105 tokens/s and wrote 9 tokens/s,
+in about the same 20.5 GB. A `/fix` that it ran on an issue about dependency updates followed the skill further than
+Qwen: it read the issue, asked whether to continue the earlier work, assigned the issue, and made the updates the
+versions plugin listed. But it also updated one that the issue says to leave out, and deleted the checksums file when
+the build didn't write the new checksums, before it read in `CONTRIBUTING.md` how to record them.
