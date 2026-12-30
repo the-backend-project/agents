@@ -999,9 +999,7 @@ without an API key, and two models. It turns off the connectors of the Mistral a
 which fail with a message offline. Vibe starts offline in a few seconds all the same, as what else it fetches from
 Mistral fails at once. It also turns off the titles Vibe has the model write for its sessions: LM Studio keeps only the
 last prompt it read, and the request for a title pushed out the session's, so the next message read it all again, half a
-minute with Qwen instead of a few seconds. It turns off Vibe's tools for goals, scheduled tasks and the scratchpad,
-which the skills don't use, to make every request smaller. Vibe has no tools per model, so this holds for Mistral's
-models too. The models:
+minute with Qwen instead of a few seconds. The models:
 
 - `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
   every token goes through all its weights, 14 GB at 4 bits, so it is slow on the memory bandwidth of a Mac.
@@ -1057,10 +1055,12 @@ online:
 
     ```shell
     vibe_local_model='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-local-model'
-    sbx create --name backend-vibe --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_local_model" "$vibe" "$repos" "$editor_worktrees"
+    sbx create --name backend-vibe --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_local_model" --kit-arg agent=local "$vibe" "$repos" "$editor_worktrees"
     ```
 
-   Leave out `$editor_worktrees` for the terminal UI only. A sandbox's kits are fixed when it is
+   `--kit-arg agent=local` has Vibe start with the agent Local (see [Working offline](#working-offline)), for a sandbox
+   that is mostly used with the local models; leave it out to start with Vibe's own. Leave out `$editor_worktrees` for
+   the terminal UI only. A sandbox's kits are fixed when it is
    created, so remove one created without the kit with `sbx rm` first. The memory is taken from the host's,
    which the model needs too: on a Mac with 36 GB, give the sandbox no more than 8 GiB, e.g. `memory=8g`, and leave out
    native builds.
@@ -1084,6 +1084,10 @@ lms load qwen/qwen3-coder-30b --context-length 65536 --parallel 1
 `lms ps` shows the models that are loaded. Loading one that is already loaded loads it a second time, which LM Studio
 refuses, as both don't fit in memory, with `insufficient system resources`; `lms unload --all` starts afresh.
 
+LM Studio keeps the prompts it has read in memory, so after a long session the GPU can run out of memory with a small
+request: the server's log has `kIOGPUCommandBufferCallbackErrorOutOfMemory`, and Vibe fails with
+`'str' object has no attribute 'pop'`. Load the model again, with `lms unload --all` and `lms load` as above.
+
 A model the server loads by itself, on a request that names it after the model was unloaded or LM Studio restarted,
 gets LM Studio's default context of 4096 tokens, which Vibe's first request doesn't fit in. The server then sends an
 error instead of a reply, which Vibe doesn't read and fails with `'str' object has no attribute 'pop'`, as it does when
@@ -1095,12 +1099,24 @@ in Air's model menu or with `/model`. Vibe keeps it as the model it starts with,
 when you are online again. `devstral-local` is loaded by the server on the first request, after it unloads the other
 model if memory is short.
 
-Both the terminal UI and Air work with the Wi-Fi off, but Qwen sometimes fails at a task it managed before. Vibe has
-the model write TypeScript that calls Vibe's tools, in the terminal UI as from Air, and Qwen guesses at them instead of
-looking them up first, as Vibe tells it to: it calls functions that don't exist, or reads fields the result doesn't
-have, such as an exit code from `tools.file_system.bash`, which returns only `stdout` and `stderr`, and then takes a
-command that worked for one that failed. Ask again in a new session. Vibe 3.2.9 can't be told not to offer
-`run_typescript`: `disabled_tools` has no effect on it or on `search_tool_functions`.
+Both the terminal UI and Air work with the Wi-Fi off. Vibe has the model write TypeScript that calls Vibe's tools, with
+the tool `run_typescript`, in the terminal UI as from Air, and Qwen gets it wrong: it guesses at the tools instead of
+looking them up first, as Vibe tells it to, calls functions that don't exist, or reads fields the result doesn't have,
+such as an exit code from `tools.file_system.bash`, which returns only `stdout` and `stderr`. Then it takes a command
+that failed for one that worked, and reports steps it didn't do. In a `/fix`, it never read the issue, and said it had
+"simulated" assigning it. Vibe 3.2.9 can't be told not to offer `run_typescript`: `disabled_tools` has no effect on it
+or on `search_tool_functions`, and a prompt for one model is only taken from Mistral's experiments.
+
+So the kit adds an agent, Local, in `~/.vibe/agents/local.toml`, whose instructions tell the model to call `bash`,
+`read_file`, `edit` and `write_file` directly, and never to report a step a tool call didn't do. It also turns off
+Vibe's tools for goals, scheduled tasks and the scratchpad, which the skills don't use, to make every request smaller.
+On a task of three commands, Qwen without it wrote five TypeScript programs that all failed, and with it, ran the three
+commands with `bash` and answered in under a minute. The agent holds for Mistral's models too while it is the one Vibe
+runs, but they lose only the TypeScript and the tools above. Air's mode menu lists the approval policies, not the
+agents, so the agent is the one Vibe starts with: given with `--kit-arg agent=local` when the sandbox is created, or
+`default_agent = "local"` in `~/.vibe/config.toml` in the sandbox, and in the terminal UI, `vibe --agent local`. An
+agent can't name an approval policy, so the kit sets `default_approval_policy = "auto-approve"`, the policy Vibe's
+kit gives otherwise.
 
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at

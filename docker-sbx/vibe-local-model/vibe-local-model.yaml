@@ -56,16 +56,16 @@ capabilities:
         # turned off, and Vibe names the session after its first message instead.
         #
         # Vibe's instructions and tools take about 16k tokens of every request, so the context is 64k: with 32k, Vibe
-        # compacted at 24k, after about 8k of conversation, and Qwen lost what it had just read. The tools for goals,
-        # scheduled tasks and the scratchpad, which the skills don't use, are turned off to make the prompt smaller.
-        # disabled_tools applies to Mistral's models too, as Vibe has no tools per model, so web_fetch stays.
-        # Qwen gets the top_p its authors recommend, 0.8, and a lower temperature than their 0.7, for steadier tool
-        # calls over a long task.
+        # compacted at 24k, after about 8k of conversation, and Qwen lost what it had just read. Qwen gets the top_p its
+        # authors recommend, 0.8, and a lower temperature than their 0.7, for steadier tool calls over a long task.
+        #
+        # An agent can't name an approval policy, so with the agent local, below, as Vibe's kit's arg agent, Vibe takes
+        # the policy from default_approval_policy, which is auto-approve, as the kit's arg is by default.
         - path: /home/agent/.vibe/config.d/local-model.toml
           mode: "0600"
           content: |
             enable_connectors = false
-            disabled_tools = ["cron", "create_goal", "get_goal", "update_goal", "unified_harness_scratchpad"]
+            default_approval_policy = "auto-approve"
 
             [session_logging]
             generate_titles = false
@@ -96,3 +96,22 @@ capabilities:
             output_price = 0.0
             max_context_length = ${{ kit.args.context }}
             auto_compact_threshold = ${{ kit.args.compact }}
+
+        # Vibe has the model write TypeScript that calls its tools, with run_typescript, which Qwen gets wrong: it
+        # guesses at functions and fields, and then reports a step it didn't do. Vibe can't be told not to offer the
+        # tool, so the agent local tells the model to call the tools directly instead. It also turns off the tools for
+        # goals, scheduled tasks and the scratchpad, which the skills don't use, to make every request smaller. These
+        # hold only in the agent, which Vibe starts with when Vibe's kit is given --kit-arg agent=local, and for
+        # Mistral's models too while it is the agent.
+        - path: /home/agent/.vibe/agents/local.toml
+          mode: "0600"
+          content: |
+            display_name = "Local"
+            description = "For the models served on the host: calls the tools directly"
+            disabled_tools = ["cron", "create_goal", "get_goal", "update_goal", "unified_harness_scratchpad"]
+            instructions = """
+            Call the tools `bash`, `read_file`, `edit` and `write_file` directly, one call for each step, and read \
+            the result before the next step. Don't use `run_typescript` or `search_tool_functions`. Run `gh` and \
+            `git` with `bash`. When a command fails, show its error and fix the command, and never say a step is done, \
+            or simulate it, unless a tool call did it.
+            """
