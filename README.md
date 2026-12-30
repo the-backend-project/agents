@@ -999,12 +999,15 @@ without an API key, and two models. It turns off the connectors of the Mistral a
 which fail with a message offline. Vibe starts offline in a few seconds all the same, as what else it fetches from
 Mistral fails at once. It also turns off the titles Vibe has the model write for its sessions: LM Studio keeps only the
 last prompt it read, and the request for a title pushed out the session's, so the next message read it all again, half a
-minute with Qwen instead of a few seconds. The models:
+minute with Qwen instead of a few seconds. It turns off Vibe's tools for goals, scheduled tasks and the scratchpad,
+which the skills don't use, to make every request smaller. Vibe has no tools per model, so this holds for Mistral's
+models too. The models:
 
 - `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
   every token goes through all its weights, 14 GB at 4 bits, so it is slow on the memory bandwidth of a Mac.
 - `qwen-local`: Qwen3-Coder 30B-A3B, 16 GB at 4 bits. It is a mixture of experts, with about 3B of its parameters
-  active for each token, so it is several times faster, but likely weaker at hard work of many steps.
+  active for each token, so it is several times faster, but likely weaker at hard work of many steps. It gets a
+  temperature of 0.4, below the 0.7 its authors recommend, for steadier tool calls, and their `top_p` of 0.8.
 
 On a MacBook Pro with an M3 Pro and 36 GB, with the 4-bit MLX builds that LM Studio downloads by default and a prompt of
 16k tokens, this repository's README:
@@ -1014,19 +1017,25 @@ On a MacBook Pro with an M3 Pro and 36 GB, with the 4-bit MLX builds that LM Stu
 | `devstral-local` | 100 tokens/s       | 7 tokens/s  | 165 s               |
 | `qwen-local`     | 390 tokens/s       | 31 tokens/s | 41 s                |
 
-Vibe sends its instructions and tools at the start of every request, about 10k tokens. The server reuses what it has
-read when a request starts the same way as the one before, so later requests only pay for what is new, and the whole
-conversation is read again only after Vibe compacts it. From Air with Qwen, a session's first message took one to one
-and a half minutes before Vibe ran its first tool. After that, each request took about 5 seconds, so a message that
-runs one command and answers took about 10. With Devstral, everything takes about four times as long. That is enough
-for small, well-defined tasks while you are offline, not for the work the hosted models do. Switch to
-`devstral-local` for what Qwen doesn't manage.
+Vibe sends its instructions and tools at the start of every request: about 16k tokens in this repository, with its
+`AGENTS.md` and the skills. The server reuses what it has read when a request starts the same way as the one before, so
+later requests only pay for what is new, and the whole conversation is read again only after Vibe compacts it. From Air
+with Qwen, a session's first message took one to one and a half minutes before Vibe ran its first tool. After that, each
+request took about 5 seconds, so a message that runs one command and answers took about 10. With Devstral, everything
+takes about four times as long. That is enough for small, well-defined tasks while you are offline, not for the work the
+hosted models do. Switch to `devstral-local` for what Qwen doesn't manage.
 
 macOS lets the GPU use about 27 GB of the 36, which is one of the models at a time, with room for its context. The kit
 leaves the model Vibe starts with as it is: Mistral's, or the one last chosen, which Vibe saves in `config.toml`. It
-gives both models a context of 32k tokens, and Vibe compacts the conversation at 24k, three quarters of it. Load the
-models with the same length on the server, or pass others with `--kit-arg context=<tokens>` and
-`--kit-arg compact=<tokens>`.
+gives both models a context of 64k tokens, and Vibe compacts the conversation at 48k, three quarters of it. With 32k,
+Vibe compacted at 24k, which left about 8k for the conversation: in a `/fix` session, nearly every request came after a
+compaction, Qwen lost what it had just read and read it again, and each compaction made the server read 5 to 6k tokens
+anew. 64k of context takes about 6 GB on top of Qwen's 16 GB, and 10 GB on top of Devstral's 14. Load the models with
+the same length on the server, or pass others with `--kit-arg context=<tokens>` and `--kit-arg compact=<tokens>`.
+
+The kit's settings are in `config.d`, which Vibe reads before `config.toml`, so a `[[models]]` entry in `config.toml`
+with the alias `qwen-local` or `devstral-local`, from trying settings by hand, replaces the kit's. Remove it from
+`~/.vibe/config.toml` in the sandbox.
 
 ### What to download beforehand
 
@@ -1067,16 +1076,19 @@ its own default:
 
 ```shell
 lms server start --port 8080
-lms load qwen/qwen3-coder-30b --context-length 32768
+lms load qwen/qwen3-coder-30b --context-length 65536 --parallel 1
 ```
+
+`--parallel 1` gives the model one slot, for the one session, instead of LM Studio's four.
 
 `lms ps` shows the models that are loaded. Loading one that is already loaded loads it a second time, which LM Studio
 refuses, as both don't fit in memory, with `insufficient system resources`; `lms unload --all` starts afresh.
 
 A model the server loads by itself, on a request that names it after the model was unloaded or LM Studio restarted,
 gets LM Studio's default context of 4096 tokens, which Vibe's first request doesn't fit in. The server then sends an
-error instead of a reply, which Vibe doesn't read and fails with `'str' object has no attribute 'pop'`. So set the
-context length in the settings of each model as well, under My Models in LM Studio, to 32768 or what you gave the kit.
+error instead of a reply, which Vibe doesn't read and fails with `'str' object has no attribute 'pop'`, as it does when
+the model is unloaded while it replies. So set the context length in the settings of each model as well, under My
+Models in LM Studio, to 65536 or what you gave the kit.
 
 Then start Vibe in the sandbox as always, with `sbx run --name backend-vibe` or from Air, and switch to `qwen-local`
 in Air's model menu or with `/model`. Vibe keeps it as the model it starts with, so switch back to one of Mistral's
@@ -1087,7 +1099,8 @@ Both the terminal UI and Air work with the Wi-Fi off, but Qwen sometimes fails a
 the model write TypeScript that calls Vibe's tools, in the terminal UI as from Air, and Qwen guesses at them instead of
 looking them up first, as Vibe tells it to: it calls functions that don't exist, or reads fields the result doesn't
 have, such as an exit code from `tools.file_system.bash`, which returns only `stdout` and `stderr`, and then takes a
-command that worked for one that failed. Ask again in a new session.
+command that worked for one that failed. Ask again in a new session. Vibe 3.2.9 can't be told not to offer
+`run_typescript`: `disabled_tools` has no effect on it or on `search_tool_functions`.
 
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
@@ -1107,7 +1120,7 @@ cat > ~/llama-models.ini <<'EOF'
 version = 1
 
 [*]
-c = 32768
+c = 65536
 
 [mistralai/devstral-small-2-2512]
 hf-repo = unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF:Q4_K_M
@@ -1118,7 +1131,7 @@ EOF
 llama-server --models-preset ~/llama-models.ini --models-max 1 --port 8080
 ```
 
-`c` is the context, 32768 as the kit's: change both together. `--models-max 1` keeps one model loaded at a time, as
+`c` is the context, 65536 as the kit's: change both together. `--models-max 1` keeps one model loaded at a time, as
 both don't fit in the GPU's memory, so that the server unloads one to load the other. Its default port is another, so
 `--port 8080` is needed. It downloads a model from Hugging Face the first time a request names it, so use each model
 once while you are online. Offline, add `--offline`, so that it takes the files it downloaded without asking Hugging

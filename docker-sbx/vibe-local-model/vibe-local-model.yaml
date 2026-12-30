@@ -20,11 +20,11 @@ args:
     pattern: '^[A-Za-z0-9._:/@-]+$'
     description: The id under which the server serves Qwen3-Coder 30B-A3B, as its /v1/models lists it.
   context:
-    default: "32768"
+    default: "65536"
     pattern: '^[0-9]+$'
     description: The context length, in tokens, that the server loads the models with.
   compact:
-    default: "24576"
+    default: "49152"
     pattern: '^[0-9]+$'
     description: >-
       The tokens at which Vibe compacts the conversation, below the context to leave room for the reply: three quarters
@@ -54,10 +54,18 @@ capabilities:
         # Vibe names a session with a request of its own to the model, which the server reads instead of the session's
         # prompt, so the next request has to read that whole prompt again: half a minute with Qwen. generate_titles is
         # turned off, and Vibe names the session after its first message instead.
+        #
+        # Vibe's instructions and tools take about 16k tokens of every request, so the context is 64k: with 32k, Vibe
+        # compacted at 24k, after about 8k of conversation, and Qwen lost what it had just read. The tools for goals,
+        # scheduled tasks and the scratchpad, which the skills don't use, are turned off to make the prompt smaller.
+        # disabled_tools applies to Mistral's models too, as Vibe has no tools per model, so web_fetch stays.
+        # Qwen gets the top_p its authors recommend, 0.8, and a lower temperature than their 0.7, for steadier tool
+        # calls over a long task.
         - path: /home/agent/.vibe/config.d/local-model.toml
           mode: "0600"
           content: |
             enable_connectors = false
+            disabled_tools = ["cron", "create_goal", "get_goal", "update_goal", "unified_harness_scratchpad"]
 
             [session_logging]
             generate_titles = false
@@ -82,7 +90,8 @@ capabilities:
             name = "${{ kit.args.qwen }}"
             provider = "local"
             alias = "qwen-local"
-            temperature = 0.7
+            temperature = 0.4
+            top_p = 0.8
             input_price = 0.0
             output_price = 0.0
             max_context_length = ${{ kit.args.context }}
