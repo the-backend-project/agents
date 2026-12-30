@@ -39,6 +39,17 @@ remote of the checkout that points to `the-backend-project`, or from the reposit
 organization's board. Steps that need what only some repositories have, such as `backend`'s architecture rules, its
 docs site or its dependency updates issue, it skips where the repository doesn't have them.
 
+[SKILL.md](.agents/skills/fix/SKILL.md) holds only the main path, starting with a checklist of its steps, so that a
+small local model with a short context can follow it without losing its way among the rare cases. It has the agent read
+the issue's body, and follow it, before any planning. The rare cases are in files next to it, which the agent reads only
+when the case arises: working from a fork ([fork.md](.agents/skills/fix/fork.md)), why the skill may be out of date
+([stale-skill.md](.agents/skills/fix/stale-skill.md)), the main checkout and where worktrees belong
+([worktree.md](.agents/skills/fix/worktree.md)), an issue of another repository
+([other-repository.md](.agents/skills/fix/other-repository.md)), earlier work on the issue
+([continue.md](.agents/skills/fix/continue.md)), the label `breaking` ([breaking.md](.agents/skills/fix/breaking.md))
+and issues labelled `dependencies` ([dependencies.md](.agents/skills/fix/dependencies.md)). Keep a new rare case out of
+`SKILL.md` too, in a file of its own that a step points to.
+
 The board is shared by all the repositories, so an issue on it may belong to another repository than the worktree, as
 when JetBrains Air made the worktree from the project the session was started from. Before it changes anything, and
 after checking that it runs in a worktree, the agent checks that the issue you named belongs to the worktree's
