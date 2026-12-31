@@ -1,0 +1,96 @@
+# Releases an app of the organization once a pull request is merged into main and its build passed, if the titles of
+# the commits since the last release call for it, so that the release's images are built and deployed (see "Deploying
+# each merged pull request" in the README). The repository calls it from a workflow of its own when its build passes on
+# main:
+#
+#   name: Release merged pull requests
+#
+#   on:
+#     workflow_run:
+#       workflows: [Build]
+#       types: [completed]
+#       branches: [main]
+#
+#   jobs:
+#     release:
+#       if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+#       uses: the-backend-project/agents/.github/workflows/release-app.yml@main
+#       permissions:
+#         contents: read
+#       with:
+#         sha: ${{ github.event.workflow_run.head_sha }}
+#       secrets: inherit
+#
+# The titles are Conventional Commits, as the pull requests are squash-merged with their titles as the commits' titles,
+# which check-pr-title.yml checks. feat, fix, perf and revert release, and a breaking change, feat or other raise the
+# major, minor or patch version; other types, and titles without a type, don't release. bin/release-app.py does it, and
+# describes it.
+#
+# The release is created with a token of the organization's GitHub App, whose client id is in the variable
+# SYNC_APP_CLIENT_ID and whose private key is in the secret SYNC_APP_PRIVATE_KEY, as a release created with the job's
+# token wouldn't start the repository's workflow on releases, which builds the images and deploys them.
+name: Release an app
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit of main whose build passed
+        type: string
+        required: true
+      dry-run:
+        description: Create nothing, only show what would be released
+        type: boolean
+        default: false
+    secrets:
+      SYNC_APP_PRIVATE_KEY:
+        required: true
+    outputs:
+      version:
+        description: The version released, or empty if there was nothing to release
+        value: ${{ jobs.release.outputs.version }}
+      release-url:
+        description: The URL of the release, or empty
+        value: ${{ jobs.release.outputs.release-url }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One release of a repository at a time, so that two don't take the same version
+    concurrency:
+      group: release-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      release-url: ${{ steps.release.outputs.release-url }}
+    steps:
+      # The script of the same version as this workflow is not known to the job, so it is that of main, as the callers
+      # use this workflow from main
+      - name: Checkout the-backend-project/agents
+        uses: actions/checkout@v7
+        with:
+          repository: the-backend-project/agents
+          ref: main
+          path: agents
+      - name: Create a token of the GitHub App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WRITE_TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ inputs.sha }}
+          DRY_RUN_OPTION: ${{ inputs.dry-run && '--dry-run' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # Empty or one option
+          python3 -I agents/bin/release-app.py $DRY_RUN_OPTION "${GITHUB_REPOSITORY#*/}" "$SHA"

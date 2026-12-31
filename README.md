@@ -40,6 +40,17 @@ remote of the checkout that points to `the-backend-project`, or from the reposit
 organization's board. Steps that need what only some repositories have, such as `backend`'s architecture rules, its
 docs site or its dependency updates issue, it skips where the repository doesn't have them.
 
+[SKILL.md](.agents/skills/fix/SKILL.md) holds only the main path, starting with a checklist of its steps, so that a
+small local model with a short context can follow it without losing its way among the rare cases. It has the agent read
+the issue's body, and follow it, before any planning. The rare cases are in files next to it, which the agent reads only
+when the case arises: working from a fork ([fork.md](.agents/skills/fix/fork.md)), why the skill may be out of date
+([stale-skill.md](.agents/skills/fix/stale-skill.md)), the main checkout and where worktrees belong
+([worktree.md](.agents/skills/fix/worktree.md)), an issue of another repository
+([other-repository.md](.agents/skills/fix/other-repository.md)), earlier work on the issue
+([continue.md](.agents/skills/fix/continue.md)), the label `breaking` ([breaking.md](.agents/skills/fix/breaking.md))
+and issues labelled `dependencies` ([dependencies.md](.agents/skills/fix/dependencies.md)). Keep a new rare case out of
+`SKILL.md` too, in a file of its own that a step points to.
+
 The board is shared by all the repositories, so an issue on it may belong to another repository than the worktree, as
 when JetBrains Air made the worktree from the project the session was started from. Before it changes anything, and
 after checking that it runs in a worktree, the agent checks that the issue you named belongs to the worktree's
@@ -271,8 +282,8 @@ the conventions with the code they apply to, so that a pull request changes both
 ### The GitHub App of the sync
 
 The job's own token, `GITHUB_TOKEN`, can't push to other repositories, and the checks of a pull request it opens don't
-start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, as does the
-workflow that [releases](#releasing), which isn't tied
+start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, as do the
+workflows that [release a library](#releasing) and [release an app](#deploying-each-merged-pull-request), which isn't tied
 to a person and expires after an hour. An owner of the organization sets it up once, on their own computer, since two
 of the steps are in the browser. GitHub has no command that creates an App, so the first step goes through its
 [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest): a page
@@ -903,6 +914,98 @@ Connect itself. The Azure CLI can't get new tokens from that login once its firs
 ([Azure/login#372](https://github.com/Azure/login/issues/372)), so a `pulumi up` that runs longer fails, and leaves
 the stack locked.
 
+## Deploying each merged pull request
+
+An app, such as kibitzer, is released and deployed each time a pull request that changes what it runs is merged into
+`main`, rather than by hand. The title of the pull request says whether it does: the pull requests are squash-merged
+with their titles as the commits' titles, which are [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
+such as `feat: Pick games from chess.com` or `fix(api)!: Change a response`.
+
+| Type | Releases and deploys | Version |
+|---|---|---|
+| `feat` | Yes | The next minor version |
+| `fix`, `perf`, `revert` | Yes | The next patch version |
+| `docs`, `test`, `ci`, `build`, `refactor`, `style`, `chore` | No | |
+| A title without one of the types | No, and the run warns of it | |
+
+`!` after the type or scope, as in `feat(api)!:`, or a footer `BREAKING CHANGE:` in the commit, marks a breaking change,
+which raises the major version, or below 1.0.0 the minor version, if the commits release. The pull requests that the
+workflows open have such titles too: `chore: Sync the shared files from the-backend-project/agents`, which an app
+doesn't release, and `fix(deps): Raise backend to 0.7.4`, which it does, since it then runs another version of the
+library. [`/fix`](#the-fix-skill) titles its pull requests so, and the reusable workflow
+[check-pr-title.yml](.github/workflows/check-pr-title.yml) checks the title of a pull request.
+
+The reusable workflow [release-app.yml](.github/workflows/release-app.yml) makes the release, from a workflow of the
+app's repository that runs when its build passes on `main`, `.github/workflows/release-merged.yml`:
+
+```yaml
+name: Release merged pull requests
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    uses: the-backend-project/agents/.github/workflows/release-app.yml@main
+    permissions:
+      contents: read
+    with:
+      sha: ${{ github.event.workflow_run.head_sha }}
+    secrets: inherit
+```
+
+It runs [bin/release-app.py](bin/release-app.py), which you can also run yourself with `--dry-run`, as in
+`bin/release-app.py --dry-run kibitzer <sha>`. It releases nothing if the commit is no longer the head of `main`, as the
+run of the head releases both once its build passes, so two pull requests merged one after the other are released in
+order, and an older commit never after a newer one. Otherwise it reads the titles of the commits since the last
+release, the highest version among the releases, and creates a release on the commit, with the notes GitHub generates,
+if one of them releases. The release starts the repository's own workflow on releases, which builds the images of the
+release and deploys them, with [deploy-azure.yml](#deploying-to-azure) once the images are published:
+
+```yaml
+on:
+  release:
+    types: [created]
+
+jobs:
+  images:
+    # Builds and pushes the images of the release
+  deploy:
+    needs: images
+    uses: the-backend-project/agents/.github/workflows/deploy-azure.yml@main
+    # ...
+```
+
+So a release made by hand is deployed as well, and an earlier release is deployed again by hand with the repository's
+own workflow for it. A release created with the job's own token wouldn't start that workflow, so `release-app.yml`
+creates it with a token of the [GitHub App of the sync](#the-github-app-of-the-sync). The repository needs its client id
+as the variable `SYNC_APP_CLIENT_ID` and its private key as the secret `SYNC_APP_PRIVATE_KEY`, as a repository that
+releases a library does (see [Releasing](#releasing)), and the App needs to be installed for it. One release of a
+repository runs at a time.
+
+The repository calls `check-pr-title.yml` from a workflow of its own:
+
+```yaml
+name: Check the title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+jobs:
+  title:
+    uses: the-backend-project/agents/.github/workflows/check-pr-title.yml@main
+    permissions:
+      contents: read
+```
+
+Its check is `title / check`, which [required-checks.json](repositories/required-checks.json) can require, so that no
+pull request is merged with a title that releases nothing by mistake.
+
 ## Repository settings and rulesets
 
 Every repository of the organization that isn't archived has the same pull request settings, rulesets and labels,
@@ -1006,7 +1109,8 @@ minute with Qwen instead of a few seconds. The models:
 - `devstral-local`: Devstral Small 2 (24B), which Mistral recommends for local use with Vibe. It is dense:
   every token goes through all its weights, 14 GB at 4 bits, so it is slow on the memory bandwidth of a Mac.
 - `qwen-local`: Qwen3-Coder 30B-A3B, 16 GB at 4 bits. It is a mixture of experts, with about 3B of its parameters
-  active for each token, so it is several times faster, but likely weaker at hard work of many steps.
+  active for each token, so it is several times faster, but likely weaker at hard work of many steps. It gets a
+  temperature of 0.4, below the 0.7 its authors recommend, for steadier tool calls, and their `top_p` of 0.8.
 
 On a MacBook Pro with an M3 Pro and 36 GB, with the 4-bit MLX builds that LM Studio downloads by default and a prompt of
 16k tokens, this repository's README:
@@ -1016,19 +1120,31 @@ On a MacBook Pro with an M3 Pro and 36 GB, with the 4-bit MLX builds that LM Stu
 | `devstral-local` | 100 tokens/s       | 7 tokens/s  | 165 s               |
 | `qwen-local`     | 390 tokens/s       | 31 tokens/s | 41 s                |
 
-Vibe sends its instructions and tools at the start of every request, about 10k tokens. The server reuses what it has
-read when a request starts the same way as the one before, so later requests only pay for what is new, and the whole
-conversation is read again only after Vibe compacts it. From Air with Qwen, a session's first message took one to one
-and a half minutes before Vibe ran its first tool. After that, each request took about 5 seconds, so a message that
-runs one command and answers took about 10. With Devstral, everything takes about four times as long. That is enough
-for small, well-defined tasks while you are offline, not for the work the hosted models do. Switch to
-`devstral-local` for what Qwen doesn't manage.
+Vibe sends its instructions and tools at the start of every request: about 16k tokens in this repository, with its
+`AGENTS.md` and the skills. The server reuses what it has read when a request starts the same way as the one before, so
+later requests only pay for what is new, and the whole conversation is read again only after Vibe compacts it. From Air
+with Qwen, a session's first message took one to one and a half minutes before Vibe ran its first tool. After that, each
+request took about 5 seconds, so a message that runs one command and answers took about 10. With Devstral, everything
+takes about four times as long. That is enough for small, well-defined tasks while you are offline, not for the work the
+hosted models do. Switch to `devstral-local` for what Qwen doesn't manage.
 
 macOS lets the GPU use about 27 GB of the 36, which is one of the models at a time, with room for its context. The kit
 leaves the model Vibe starts with as it is: Mistral's, or the one last chosen, which Vibe saves in `config.toml`. It
-gives both models a context of 32k tokens, and Vibe compacts the conversation at 24k, three quarters of it. Load the
-models with the same length on the server, or pass others with `--kit-arg context=<tokens>` and
+gives both models a context of 64k tokens, and Vibe compacts the conversation at 48k, three quarters of it. With 32k,
+Vibe compacted at 24k, which left about 8k for the conversation: in a `/fix` session, nearly every request came after a
+compaction, Qwen lost what it had just read and read it again, and each compaction made the server read 5 to 6k tokens
+anew. Load the models with the same length on the server, or pass others with `--kit-arg context=<tokens>` and
 `--kit-arg compact=<tokens>`.
+
+For a `/fix`, use [llama-server](#with-llama-server-instead-of-lm-studio) rather than LM Studio. A `/fix` starts with
+about 30k tokens: Vibe's instructions and tools, and the skill. LM Studio's MLX build of Qwen grew to 28 GB reading
+them, even freshly loaded, more than the GPU may use next to IntelliJ and the sandboxes, and failed with the GPU out of
+memory (see [Working offline](#working-offline)). llama-server sets aside the memory for the whole context when it
+loads the model, and takes 20.5 GB with Qwen and 64k, which stays the same however long the session.
+
+The kit's settings are in `config.d`, which Vibe reads before `config.toml`, so a `[[models]]` entry in `config.toml`
+with the alias `qwen-local` or `devstral-local`, from trying settings by hand, replaces the kit's. Remove it from
+`~/.vibe/config.toml` in the sandbox.
 
 ### What to download beforehand
 
@@ -1050,10 +1166,12 @@ online:
 
     ```shell
     vibe_local_model='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe-local-model'
-    sbx create --name backend-vibe --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_local_model" "$vibe" "$repos" "$editor_worktrees"
+    sbx create --name backend-vibe --page-size 4k --memory "$memory" --kit "$base" --kit "$java" --kit "$vibe_local_model" --kit-arg agent=local "$vibe" "$repos" "$editor_worktrees"
     ```
 
-   Leave out `$editor_worktrees` for the terminal UI only. A sandbox's kits are fixed when it is
+   `--kit-arg agent=local` has Vibe start with the agent Local (see [Working offline](#working-offline)), for a sandbox
+   that is mostly used with the local models; leave it out to start with Vibe's own. Leave out `$editor_worktrees` for
+   the terminal UI only. A sandbox's kits are fixed when it is
    created, so remove one created without the kit with `sbx rm` first. The memory is taken from the host's,
    which the model needs too: on a Mac with 36 GB, give the sandbox no more than 8 GiB, e.g. `memory=8g`, and leave out
    native builds.
@@ -1069,27 +1187,48 @@ its own default:
 
 ```shell
 lms server start --port 8080
-lms load qwen/qwen3-coder-30b --context-length 32768
+lms load qwen/qwen3-coder-30b --context-length 65536 --parallel 1
 ```
+
+`--parallel 1` gives the model one slot, for the one session, instead of LM Studio's four.
 
 `lms ps` shows the models that are loaded. Loading one that is already loaded loads it a second time, which LM Studio
 refuses, as both don't fit in memory, with `insufficient system resources`; `lms unload --all` starts afresh.
 
+LM Studio's memory grows with the prompts it reads, so with a long prompt, or after a long session, the GPU can run out
+of memory: the server's log has `kIOGPUCommandBufferCallbackErrorOutOfMemory`, and Vibe fails with
+`'str' object has no attribute 'pop'`. Loading the model again, with `lms unload --all` and `lms load` as above, helps
+after a long session, but not with the 30k tokens a `/fix` starts with: use llama-server for that.
+
 A model the server loads by itself, on a request that names it after the model was unloaded or LM Studio restarted,
 gets LM Studio's default context of 4096 tokens, which Vibe's first request doesn't fit in. The server then sends an
-error instead of a reply, which Vibe doesn't read and fails with `'str' object has no attribute 'pop'`. So set the
-context length in the settings of each model as well, under My Models in LM Studio, to 32768 or what you gave the kit.
+error instead of a reply, which Vibe doesn't read and fails with `'str' object has no attribute 'pop'`, as it does when
+the model is unloaded while it replies. So set the context length in the settings of each model as well, under My
+Models in LM Studio, to 65536 or what you gave the kit.
 
 Then start Vibe in the sandbox as always, with `sbx run --name backend-vibe` or from Air, and switch to `qwen-local`
 in Air's model menu or with `/model`. Vibe keeps it as the model it starts with, so switch back to one of Mistral's
 when you are online again. `devstral-local` is loaded by the server on the first request, after it unloads the other
 model if memory is short.
 
-Both the terminal UI and Air work with the Wi-Fi off, but Qwen sometimes fails at a task it managed before. Vibe has
-the model write TypeScript that calls Vibe's tools, in the terminal UI as from Air, and Qwen guesses at them instead of
-looking them up first, as Vibe tells it to: it calls functions that don't exist, or reads fields the result doesn't
-have, such as an exit code from `tools.file_system.bash`, which returns only `stdout` and `stderr`, and then takes a
-command that worked for one that failed. Ask again in a new session.
+Both the terminal UI and Air work with the Wi-Fi off. Vibe has the model write TypeScript that calls Vibe's tools, with
+the tool `run_typescript`, in the terminal UI as from Air, and Qwen gets it wrong: it guesses at the tools instead of
+looking them up first, as Vibe tells it to, calls functions that don't exist, or reads fields the result doesn't have,
+such as an exit code from `tools.file_system.bash`, which returns only `stdout` and `stderr`. Then it takes a command
+that failed for one that worked, and reports steps it didn't do. In a `/fix`, it never read the issue, and said it had
+"simulated" assigning it. Vibe 3.2.9 can't be told not to offer `run_typescript`: `disabled_tools` has no effect on it
+or on `search_tool_functions`, and a prompt for one model is only taken from Mistral's experiments.
+
+So the kit adds an agent, Local, in `~/.vibe/agents/local.toml`, whose instructions tell the model to call `bash`,
+`read_file`, `edit` and `write_file` directly, and never to report a step a tool call didn't do. It also turns off
+Vibe's tools for goals, scheduled tasks and the scratchpad, which the skills don't use, to make every request smaller.
+On a task of three commands, Qwen without it wrote five TypeScript programs that all failed, and with it, ran the three
+commands with `bash` and answered in under a minute. The agent holds for Mistral's models too while it is the one Vibe
+runs, but they lose only the TypeScript and the tools above. Air's mode menu lists the approval policies, not the
+agents, so the agent is the one Vibe starts with: given with `--kit-arg agent=local` when the sandbox is created, or
+`default_agent = "local"` in `~/.vibe/config.toml` in the sandbox, and in the terminal UI, `vibe --agent local`. An
+agent can't name an approval policy, so the kit sets `default_approval_policy = "auto-approve"`, the policy Vibe's
+kit gives otherwise.
 
 Offline, the agent can code, build and test in a worktree, but nothing that reaches GitHub works: `gh`, fetching and
 pushing. `/fix` can't read the issue, move it on the board or open the pull request, and `/release` doesn't work at
@@ -1097,11 +1236,13 @@ all. Commit in the worktree, and push and open the pull request once you are onl
 
 ### With llama-server instead of LM Studio
 
-[llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` is an OpenAI-compatible server too, without an
-app, which runs on the GPU of a Mac with Metal. Started without a model, it serves the models of a preset file, each
-under the name of its section, and loads one when a request names it, as LM Studio does, but always with the context
-the file gives it. With the kit's ids as the names of the sections, the kit works with it without `--kit-arg`. It reads
-GGUF files, not the MLX builds that LM Studio downloads, so the speeds above don't hold for it.
+[llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` is an OpenAI-compatible server too, without an app,
+which runs on the GPU of a Mac with Metal. Started without a model, it serves the models of a preset file, each under
+the name of its section, and loads one when a request names it, as LM Studio does, but always with the context the file
+gives it. With the kit's ids as the names of the sections, the kit works with it without `--kit-arg`. It reads GGUF
+files, not the MLX builds that LM Studio downloads. It is slower than LM Studio, but its memory doesn't grow: on the
+same Mac, Qwen read a prompt of 26k tokens at 240 tokens/s and wrote 23 tokens/s, and took 20.5 GB, 17 for the model and
+3.5 for 64k of context. The three commands of the agent Local's test took 56 seconds, as with LM Studio.
 
 ```shell
 brew install llama.cpp
@@ -1109,22 +1250,54 @@ cat > ~/llama-models.ini <<'EOF'
 version = 1
 
 [*]
-c = 32768
-
-[mistralai/devstral-small-2-2512]
-hf-repo = unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF:Q4_K_M
+c = 65536
+parallel = 1
+flash-attn = on
+cache-type-k = q8_0
+cache-type-v = q8_0
+cache-ram = 0
 
 [qwen/qwen3-coder-30b]
 hf-repo = unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Q4_K_M
+
+[mistralai/devstral-small-2-2512]
+hf-repo = unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF:Q4_K_M
 EOF
 llama-server --models-preset ~/llama-models.ini --models-max 1 --port 8080
 ```
 
-`c` is the context, 32768 as the kit's: change both together. `--models-max 1` keeps one model loaded at a time, as
-both don't fit in the GPU's memory, so that the server unloads one to load the other. Its default port is another, so
-`--port 8080` is needed. It downloads a model from Hugging Face the first time a request names it, so use each model
-once while you are online. Offline, add `--offline`, so that it takes the files it downloaded without asking Hugging
-Face first.
+`c` is the context, 65536 as the kit's: change both together. `parallel = 1` gives the context to one session: by
+default the server makes several slots and shares the context between them. `cache-type-k` and `cache-type-v` keep the
+context at 8 bits, which halves its memory, 3.5 GB in all with Qwen and 64k instead of 6.4, and was as fast as 16 bits;
+it needs `flash-attn`. `cache-ram = 0` turns off the copies of earlier prompts that the server otherwise keeps in up to
+8 GB of the Mac's memory: with one session, the start that requests share is already in the context. `--models-max 1`
+keeps one model loaded at a time, as both don't fit in the GPU's memory, so that the server unloads one to load the
+other. Its default port is another, so `--port 8080` is needed. It downloads a model from Hugging Face the first time a
+request names it, so use each model once while you are online. Offline, add `--offline`, so that it takes the files it
+downloaded without asking Hugging Face first. The server runs until it is stopped, and LM Studio's server has to be
+stopped first, as both use port 8080: `lms server stop`.
+
+Devstral needs a chat template of its own. The one in its GGUF file refuses a conversation with two user messages in a
+row, which Vibe sends after it compacts the context, and when you write to it while it works: the server answers with
+an error 500, and the session fails once Vibe has retried for some minutes. Once the server has downloaded and loaded
+Devstral, make a copy of its template without that check, have the preset use it, and start the server again:
+
+```shell
+mkdir -p ~/llama-templates
+curl -s 'localhost:8080/props?model=mistralai/devstral-small-2-2512' | jq -r .chat_template |
+  sed '/Checks for alternating/,/endfor/d' > ~/llama-templates/devstral-small-2.jinja
+echo "chat-template-file = $HOME/llama-templates/devstral-small-2.jinja" >> ~/llama-models.ini
+pkill -f 'llama-server --models-preset'
+llama-server --models-preset ~/llama-models.ini --models-max 1 --port 8080
+```
+
+The `echo` adds the line to the section of Devstral, which is the last in the file. Check that the template file isn't
+empty first: `curl` gets nothing while the server is still loading the model. Devstral is dense, so it is slower than
+Qwen, which only uses 3B of its parameters for each token: it read prompts at about 105 tokens/s and wrote 9 tokens/s,
+in about the same 20.5 GB. A `/fix` that it ran on an issue about dependency updates followed the skill further than
+Qwen: it read the issue, asked whether to continue the earlier work, assigned the issue, and made the updates the
+versions plugin listed. But it also updated one that the issue says to leave out, and deleted the checksums file when
+the build didn't write the new checksums, before it read in `CONTRIBUTING.md` how to record them.
 
 ## Running Claude Code offline
 
@@ -1179,11 +1352,10 @@ lms server start --port 8080
 lms load qwen/qwen3-coder-30b --context-length 65536
 ```
 
-With [llama-server](#with-llama-server-instead-of-lm-studio) instead, set `c = 65536` in the preset file. It serves
-`/v1/messages` too, tool calls included. On a Mac with 36 GB, LM Studio ran out of GPU memory with Qwen3-Coder at 64k
-of context once a prompt reached about 21k tokens; `flash-attn = on`, `cache-type-k = q8_0` and `cache-type-v = q8_0`
-in the preset's `[*]` section halve the memory the context takes in llama-server. Claude Code's prompt and tools took
-about 6k tokens of a request, outside a repository.
+[llama-server](#with-llama-server-instead-of-lm-studio) serves `/v1/messages` too, tool calls included, and works
+with the same preset as for Vibe, whose context of 64k matches the kit's. On a Mac with 36 GB, LM Studio ran out of
+GPU memory with Qwen at 64k once a prompt reached about 21k tokens, where llama-server keeps the context at 8 bits.
+Claude Code's prompt and tools took about 6k tokens of a request, outside a repository.
 
 Then start Claude Code in the sandbox as always, with `sbx run --name backend-claude` or from Air.
 
