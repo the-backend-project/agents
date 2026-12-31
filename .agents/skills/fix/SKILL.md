@@ -99,11 +99,17 @@ Look for earlier work on the issue:
 git fetch --all --prune
 git worktree list
 git branch --all --list '*issue-N-*'
+gh pr list --repo <repo> --state all --search "head:issue-N-" --json number,state,headRefName
 ```
 
-If the worktree you are in is already on a branch `issue-N-*`, or another worktree or
-a branch for the issue turns up, or the `gh issue view` above lists pull requests,
-read `continue.md`. Otherwise this is a fresh start: go on.
+The `gh issue view` above lists the pull requests that say they close the issue, but
+not those that were closed without merging. The search finds those too, by the
+issue's branches, also when a branch was deleted. Keep the `-` after N: without it,
+`issue-63` also matches `issue-631-...`.
+
+If the worktree you are in is already on a branch `issue-N-*`, or another worktree, a
+branch or a pull request for the issue turns up in any of these, read `continue.md`.
+Otherwise this is a fresh start: go on.
 
 ## 3. Read the issue
 

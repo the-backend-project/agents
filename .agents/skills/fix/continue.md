@@ -1,8 +1,9 @@
 # Earlier work on the issue
 
 Read this when step 2 finds earlier work: a worktree or branch for the issue, here or
-only on a remote, or pull requests that close it. For each pull request, look up its
-state:
+only on a remote, or pull requests of its branches. A merged pull request may have
+resolved the issue only in part; a closed one was given up, and its description or
+comments may say why. For each pull request, look up its state:
 
 ```sh
 gh pr view <number> --repo <repo> --json url,state,isDraft,headRefName,reviewDecision,updatedAt
