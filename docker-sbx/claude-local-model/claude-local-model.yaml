@@ -35,6 +35,14 @@ args:
     description: >-
       The token exported as ANTHROPIC_AUTH_TOKEN. The server needs no key and ignores it, so any value works.
     env: ANTHROPIC_AUTH_TOKEN
+  context:
+    default: "65536"
+    pattern: '^[0-9]+$'
+    description: >-
+      The context the server loaded the model with, in tokens, exported as CLAUDE_CODE_MAX_CONTEXT_TOKENS. Claude Code
+      doesn't know the model's id and otherwise assumes a window of 1M tokens, so it wouldn't compact the conversation
+      before the server rejects a request that exceeds the context.
+    env: CLAUDE_CODE_MAX_CONTEXT_TOKENS
   attribution:
     default: "0"
     pattern: '^[01]$'

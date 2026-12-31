@@ -1158,26 +1158,32 @@ The kit exports its args into the sandbox's environment, so every start of Claud
 with `sbx run --name backend-claude` as well as in Air's `claude-agent-acp`, which `sbx exec` starts:
 `ANTHROPIC_BASE_URL` at `http://host.docker.internal:8080`, `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL`
 both at `qwen/qwen3-coder-30b`, `ANTHROPIC_AUTH_TOKEN` at `lmstudio`, which the server needs no key for and ignores,
-and `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. The model ids are the ones the server lists in its `/v1/models`: pass others
-with `--kit-arg model=<id>` and `--kit-arg haiku=<id>`, and another port with `--kit-arg port=<port>` together with
-`--kit-arg url=http://host.docker.internal:<port>`. The small model is pointed at the server too, so that Claude
-Code's small, fast requests, such as session titles, work offline as well. As #62 found for Vibe, LM Studio keeps
-only the last prompt it read, so such a request between two of a session's messages pushes the session's prompt out,
-and the next message reads it all again.
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS` at `65536`, and `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. The model ids are the ones the
+server lists in its `/v1/models`: pass others with `--kit-arg model=<id>` and `--kit-arg haiku=<id>`, and another port
+with `--kit-arg port=<port>` together with `--kit-arg url=http://host.docker.internal:<port>`. Claude Code doesn't know
+the local model's id and would assume a window of 1M tokens, so it would never compact the conversation before the
+server rejects a request that exceeds its context: pass the context the model is loaded with as `--kit-arg
+context=<tokens>`. The small model is pointed at the server too, so that Claude Code's small, fast requests, such as
+session titles, work offline as well. As #62 found for Vibe, LM Studio keeps only the last prompt it read, so such a
+request between two of a session's messages pushes the session's prompt out, and the next message reads it all again.
 
 The kit also removes the `apiKeyHelper` that the `claude` kit seeds into `~/.claude/settings.json`, which prints
 `proxy-managed` and takes precedence over `ANTHROPIC_AUTH_TOKEN`, so that the token of the environment is the one
 sent; the server ignores it either way.
 
 Load the model with at least 64k of context, so that the conversation has room next to Claude Code's prompt and tools,
-and the server tells Claude Code the length it loaded, which Claude Code shows in its context indicator:
+and with the context the kit tells Claude Code:
 
 ```shell
 lms server start --port 8080
 lms load qwen/qwen3-coder-30b --context-length 65536
 ```
 
-With [llama-server](#with-llama-server-instead-of-lm-studio) instead, set `c = 65536` in the preset file.
+With [llama-server](#with-llama-server-instead-of-lm-studio) instead, set `c = 65536` in the preset file. It serves
+`/v1/messages` too, tool calls included. On a Mac with 36 GB, LM Studio ran out of GPU memory with Qwen3-Coder at 64k
+of context once a prompt reached about 21k tokens; `flash-attn = on`, `cache-type-k = q8_0` and `cache-type-v = q8_0`
+in the preset's `[*]` section halve the memory the context takes in llama-server. Claude Code's prompt and tools took
+about 6k tokens of a request, outside a repository.
 
 Then start Claude Code in the sandbox as always, with `sbx run --name backend-claude` or from Air.
 
