@@ -16,7 +16,8 @@ set -euo pipefail
 
 ORG=the-backend-project
 BRANCH=sync-shared-files
-TITLE='Sync the shared files from the-backend-project/agents'
+# A Conventional Commit of a type that doesn't release an app (see bin/release-app.py), as the copies change nothing it runs
+TITLE='chore: Sync the shared files from the-backend-project/agents'
 # The paths of agents whose changes the copies follow: the same as the paths of the workflow Sync the shared files.
 SHARED_PATHS=(.agents/skills AGENTS.md bin/sync-shared-files.sh)
 

@@ -1,0 +1,39 @@
+# Checks that the title of a pull request is a Conventional Commit, such as "feat: Add a page", since the pull requests
+# are squash-merged with their titles as the commits' titles, which release-app.yml decides by whether to release and
+# deploy an app (see "Deploying each merged pull request" in the README). The repository calls it from a workflow of its
+# own:
+#
+#   name: Check the title
+#
+#   on:
+#     pull_request:
+#       types: [opened, edited, reopened, synchronize]
+#
+#   jobs:
+#     title:
+#       uses: the-backend-project/agents/.github/workflows/check-pr-title.yml@main
+#       permissions:
+#         contents: read
+name: Check the title of a pull request
+
+on:
+  workflow_call:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # The types are those of bin/release-app.py on main, as the callers use this workflow from main
+      - name: Checkout the-backend-project/agents
+        uses: actions/checkout@v7
+        with:
+          repository: the-backend-project/agents
+          ref: main
+          path: agents
+      - name: Check the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: python3 -I agents/bin/release-app.py --check-title "$TITLE"
