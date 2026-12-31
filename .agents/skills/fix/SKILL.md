@@ -259,10 +259,25 @@ opening the pull request. If you continue earlier work that has an open pull req
 
 ```sh
 git push -u <base> issue-N-<slug>
-gh pr create --repo <repo> --title "<what the change does>" --body-file - <<'EOF'
+gh pr create --repo <repo> --title "<type>: <what the change does>" --body-file - <<'EOF'
 Closes #N. ...
 EOF
 ```
+
+**Title it as a Conventional Commit**, such as `feat: Pick games from chess.com` or
+`fix(api): Refuse an empty game`, since the pull request is squash-merged with its
+title as the commit's title, and in a repository with
+`.github/workflows/release-merged.yml` that title decides whether merging it releases
+and deploys the app (see "Deploying each merged pull request" in
+https://github.com/the-backend-project/agents#deploying-each-merged-pull-request).
+Choose the type by what the change does to what the repository runs or publishes:
+`feat` for something new it can do, `fix` for something it did wrong, `perf` for
+doing it faster, and `revert` for taking back an earlier change; these release. For a
+change that leaves that as it is, choose `docs`, `test`, `ci`, `build`, `refactor`,
+`style` or `chore`, which don't release. A scope in parentheses is optional. A
+breaking change gets `!` after the type or scope, as in `feat(api)!: ...`
+(`breaking.md`). Keep the title in line with the change when it grows, with
+`gh pr edit <number> --repo <repo> --title "..."`.
 
 Pass the description with `--body-file` and a quoted heredoc, never with `--body`:
 inside double quotes the shell runs whatever is in backticks. Include `Closes #N`, and

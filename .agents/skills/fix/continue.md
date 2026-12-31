@@ -79,12 +79,14 @@ The branch has been pushed, so sync with `git merge <base>/main`, never a rebase
 a force push.
 
 - **Continuing with an open pull request**: pushing the branch updates it: don't open
-  another one. Update its title and description, with
-  `gh pr edit <number> --repo <repo> --body-file -`, if the change has grown. Decide
-  again whether it is breaking (`breaking.md`), and make the label and the section
-  `## How to adapt` match, with `gh pr edit <number> --repo <repo> --add-label breaking`
-  or `--remove-label breaking`. If it was a draft and the fix is now complete, mark it
-  ready with `gh pr ready <number> --repo <repo>`.
+  another one. If the change has grown, update its title, which stays a Conventional
+  Commit, and its description, with
+  `gh pr edit <number> --repo <repo> --title "..." --body-file -`. Decide again
+  whether it is breaking (`breaking.md`), and make the label, the section
+  `## How to adapt` and the `!` of the title match, with
+  `gh pr edit <number> --repo <repo> --add-label breaking` or `--remove-label breaking`.
+  If it was a draft and the fix is now complete, mark it ready with
+  `gh pr ready <number> --repo <repo>`.
 - **Started over**: once the new pull request is open, close the earlier one, if it is
   still open:
 

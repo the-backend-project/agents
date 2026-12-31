@@ -281,8 +281,8 @@ the conventions with the code they apply to, so that a pull request changes both
 ### The GitHub App of the sync
 
 The job's own token, `GITHUB_TOKEN`, can't push to other repositories, and the checks of a pull request it opens don't
-start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, as does the
-workflow that [releases](#releasing), which isn't tied
+start. So the workflow Sync the shared files works with a token of a GitHub App of the organization, as do the
+workflows that [release a library](#releasing) and [release an app](#deploying-each-merged-pull-request), which isn't tied
 to a person and expires after an hour. An owner of the organization sets it up once, on their own computer, since two
 of the steps are in the browser. GitHub has no command that creates an App, so the first step goes through its
 [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest): a page
@@ -911,6 +911,98 @@ Pulumi reaches its backend and the key with the Azure CLI's login, while the Azu
 Connect itself. The Azure CLI can't get new tokens from that login once its first ones expire, after about an hour
 ([Azure/login#372](https://github.com/Azure/login/issues/372)), so a `pulumi up` that runs longer fails, and leaves
 the stack locked.
+
+## Deploying each merged pull request
+
+An app, such as kibitzer, is released and deployed each time a pull request that changes what it runs is merged into
+`main`, rather than by hand. The title of the pull request says whether it does: the pull requests are squash-merged
+with their titles as the commits' titles, which are [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/),
+such as `feat: Pick games from chess.com` or `fix(api)!: Change a response`.
+
+| Type | Releases and deploys | Version |
+|---|---|---|
+| `feat` | Yes | The next minor version |
+| `fix`, `perf`, `revert` | Yes | The next patch version |
+| `docs`, `test`, `ci`, `build`, `refactor`, `style`, `chore` | No | |
+| A title without one of the types | No, and the run warns of it | |
+
+`!` after the type or scope, as in `feat(api)!:`, or a footer `BREAKING CHANGE:` in the commit, marks a breaking change,
+which raises the major version, or below 1.0.0 the minor version, if the commits release. The pull requests that the
+workflows open have such titles too: `chore: Sync the shared files from the-backend-project/agents`, which an app
+doesn't release, and `fix(deps): Raise backend to 0.7.4`, which it does, since it then runs another version of the
+library. [`/fix`](#the-fix-skill) titles its pull requests so, and the reusable workflow
+[check-pr-title.yml](.github/workflows/check-pr-title.yml) checks the title of a pull request.
+
+The reusable workflow [release-app.yml](.github/workflows/release-app.yml) makes the release, from a workflow of the
+app's repository that runs when its build passes on `main`, `.github/workflows/release-merged.yml`:
+
+```yaml
+name: Release merged pull requests
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    uses: the-backend-project/agents/.github/workflows/release-app.yml@main
+    permissions:
+      contents: read
+    with:
+      sha: ${{ github.event.workflow_run.head_sha }}
+    secrets: inherit
+```
+
+It runs [bin/release-app.py](bin/release-app.py), which you can also run yourself with `--dry-run`, as in
+`bin/release-app.py --dry-run kibitzer <sha>`. It releases nothing if the commit is no longer the head of `main`, as the
+run of the head releases both once its build passes, so two pull requests merged one after the other are released in
+order, and an older commit never after a newer one. Otherwise it reads the titles of the commits since the last
+release, the highest version among the releases, and creates a release on the commit, with the notes GitHub generates,
+if one of them releases. The release starts the repository's own workflow on releases, which builds the images of the
+release and deploys them, with [deploy-azure.yml](#deploying-to-azure) once the images are published:
+
+```yaml
+on:
+  release:
+    types: [created]
+
+jobs:
+  images:
+    # Builds and pushes the images of the release
+  deploy:
+    needs: images
+    uses: the-backend-project/agents/.github/workflows/deploy-azure.yml@main
+    # ...
+```
+
+So a release made by hand is deployed as well, and an earlier release is deployed again by hand with the repository's
+own workflow for it. A release created with the job's own token wouldn't start that workflow, so `release-app.yml`
+creates it with a token of the [GitHub App of the sync](#the-github-app-of-the-sync). The repository needs its client id
+as the variable `SYNC_APP_CLIENT_ID` and its private key as the secret `SYNC_APP_PRIVATE_KEY`, as a repository that
+releases a library does (see [Releasing](#releasing)), and the App needs to be installed for it. One release of a
+repository runs at a time.
+
+The repository calls `check-pr-title.yml` from a workflow of its own:
+
+```yaml
+name: Check the title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+jobs:
+  title:
+    uses: the-backend-project/agents/.github/workflows/check-pr-title.yml@main
+    permissions:
+      contents: read
+```
+
+Its check is `title / check`, which [required-checks.json](repositories/required-checks.json) can require, so that no
+pull request is merged with a title that releases nothing by mistake.
 
 ## Repository settings and rulesets
 

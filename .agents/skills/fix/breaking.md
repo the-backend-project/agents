@@ -16,7 +16,8 @@ does.
 
 If it is breaking:
 
-- Add `--label breaking` to `gh pr create`.
+- Add `--label breaking` to `gh pr create`, and `!` after the type or scope of the
+  title, as in `feat(api)!: ...`.
 - Add a section `## How to adapt` to the description, saying concretely what a
   repository that uses the library has to change: the code, configuration or
   documentation, with the old and the new names.

@@ -590,8 +590,10 @@ def raise_in(name, repo, version, release_url, artifacts, breaking_pulls, pom_pu
         raise_pin(directory, pin, version)
     if not raised and not pull:
         return f'pins no version of {repo} lower than {version}: nothing to raise'
-    title = (f'Raise {repo} to {version} and adapt to its breaking changes' if breaking_pulls
-             else f'Raise {repo} to {version}')
+    # A Conventional Commit, as the titles of the pull requests are, of the type fix: raising a library changes what an
+    # app that uses it runs, which the app then releases and deploys (see bin/release-app.py)
+    title = (f'fix(deps): Raise {repo} to {version} and adapt to its breaking changes' if breaking_pulls
+             else f'fix(deps): Raise {repo} to {version}')
     checksums = os.path.exists(os.path.join(directory, CHECKSUMS))
     if dry_run:
         diff = git(directory, 'diff', 'origin/main', '--', '*pom.xml').stdout
@@ -609,7 +611,7 @@ def raise_in(name, repo, version, release_url, artifacts, breaking_pulls, pom_pu
         sort_checksums(directory)
     git(directory, 'add', '--update')
     if git(directory, 'diff', '--cached', '--quiet', check=False).returncode != 0:
-        git(directory, 'commit', '--quiet', '-m', f'Raise {repo} to {version}',
+        git(directory, 'commit', '--quiet', '-m', f'fix(deps): Raise {repo} to {version}',
             '-m', f'Released in {release_url}. The checksums were recorded with Maven.' if checksums else
             f'Released in {release_url}.')
     git(directory, 'push', '--quiet', 'origin', branch)
