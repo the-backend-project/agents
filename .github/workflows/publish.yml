@@ -19,8 +19,9 @@
 #
 # An image is built with docker buildx into an OCI image layout, for linux/amd64, with the labels that link its package
 # to the repository and show its version, after the Maven build its maven-args give, if any, at the release's version.
-# The tool pushes it to each registry of registries, as <registry>/<image>:<version>. The library is built with
-# mvn deploy into a directory, after the images, and the tool deploys it from there.
+# The tool pushes it to each registry of registries, as <registry>/<image>:<version>. The caller grants
+# id-token: write too for a registry of Azure, which the jobs of the images log in to with OpenID Connect. The library
+# is built with mvn deploy into a directory, after the images, and the tool deploys it from there.
 name: Publish a release
 
 on:
@@ -129,12 +130,9 @@ jobs:
     concurrency:
       group: publish-${{ github.repository }}-${{ inputs.version }}-${{ matrix.image }}
       cancel-in-progress: false
-    permissions:
-      contents: read
-      # Reads the libraries of the build from GitHub Packages, and pushes the images to ghcr.io
-      packages: write
-      # Logs in to Azure with OpenID Connect, for a registry of Azure
-      id-token: write
+    # The permissions of the caller: contents: read, packages: write, which reads the libraries of the build from GitHub
+    # Packages and pushes the images to ghcr.io, and id-token: write, which logs in to Azure with OpenID Connect, only for
+    # a registry of Azure
     strategy:
       fail-fast: false
       matrix:
@@ -175,7 +173,7 @@ jobs:
             --label "org.opencontainers.image.version=$VERSION" \
             --output "type=oci,dest=$RUNNER_TEMP/image,tar=false" "$CONTEXT"
       - name: Set up the tool
-        uses: the-backend-project/agents/.github/actions/set-up-publish@issue-74-create-the-repository-publish
+        uses: the-backend-project/agents/.github/actions/set-up-publish@main
         with:
           image: ${{ env.PUBLISH_IMAGE }}
       - name: Log in to ghcr.io
@@ -235,7 +233,7 @@ jobs:
           build: ${{ inputs.build }}
           servers: ${{ inputs.servers }}
       - name: Set up the tool
-        uses: the-backend-project/agents/.github/actions/set-up-publish@issue-74-create-the-repository-publish
+        uses: the-backend-project/agents/.github/actions/set-up-publish@main
         with:
           image: ${{ env.PUBLISH_IMAGE }}
       - name: Log in to ghcr.io
