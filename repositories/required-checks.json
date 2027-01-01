@@ -8,5 +8,6 @@
   "identity-provider": ["images", "verified"],
   "kibitzer": ["build", "images"],
   "ncpeh-demo": ["build", "images"],
+  "publish": ["build"],
   "transport-kafka": ["build"]
 }
