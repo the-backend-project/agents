@@ -1351,11 +1351,13 @@ models that skills and subagents name go to the server too; `ANTHROPIC_DEFAULT_H
 Claude Code's small, fast requests, such as session titles, work offline as well; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at
 `65536`; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` at `8192`; and `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. The model ids are the ones
 the server lists in its `/v1/models`: pass others with `--kit-arg model=<id>` and `--kit-arg haiku=<id>`, and another
-port with `--kit-arg port=<port>`.
+port with `--kit-arg claude-local-model.port=<port>`. `sbx create` gives an arg without the kit's name to every kit
+that declares it, and [intellij-mcp](docker-sbx/intellij-mcp) has a `port` too, so name the kit for `port` and
+`context`.
 
 Claude Code doesn't know the local model's id and would assume a window of 1M tokens, so it would never compact the
 conversation before the server rejects a request that exceeds its context: pass the context the model is loaded with
-as `--kit-arg context=<tokens>`. It also keeps room in the window for a reply as long as the most it may write, 32000
+as `--kit-arg claude-local-model.context=<tokens>`. It also keeps room in the window for a reply as long as the most it may write, 32000
 tokens by default, which would have it compact at about 32k of 64k; with 8192 it compacts at about 44k. Pass another
 limit with `--kit-arg output=<tokens>`. Claude Code's `apiKeyHelper`, which the `claude` kit sets up, stays: the
 server ignores the key it sends.
@@ -1365,16 +1367,16 @@ it read, so a small request between two of a session's messages pushes the sessi
 reads it all again.
 
 Load the model with at least 64k of context, so that the conversation has room next to Claude Code's prompt and tools,
-and with the context the kit tells Claude Code:
+and with the context the kit tells Claude Code. On a Mac with 36 GB, use
+[llama-server](#with-llama-server-instead-of-lm-studio), with the same preset as for Vibe, whose context of 64k
+matches the kit's: it serves `/v1/messages` too, tool calls included, and keeps the context at 8 bits, where LM Studio
+ran out of GPU memory with Qwen at 64k once a prompt reached about 21k tokens. With more memory, LM Studio works too:
 
 ```shell
 lms server start --port 8080
 lms load qwen/qwen3-coder-30b --context-length 65536
 ```
 
-[llama-server](#with-llama-server-instead-of-lm-studio) serves `/v1/messages` too, tool calls included, and works
-with the same preset as for Vibe, whose context of 64k matches the kit's. On a Mac with 36 GB, LM Studio ran out of
-GPU memory with Qwen at 64k once a prompt reached about 21k tokens, where llama-server keeps the context at 8 bits.
 Outside a repository, Claude Code's prompt and tools took about 6k tokens of a request, and 9k of the context with the
 skills and instructions of the user's own settings, where Vibe's take about 16k.
 
