@@ -7,28 +7,30 @@ workflow release-app.yml does, so that the release's images are built and deploy
 
 <repo> is the repository's name, such as kibitzer, and <sha> a commit of its main branch whose build passed. The
 pull requests are squash-merged with their titles as the commits' titles, which are Conventional Commits
-(https://www.conventionalcommits.org/en/v1.0.0/), such as "feat: Pick games from chess.com" or "fix(deps)!: ...". The
-script:
+(https://www.conventionalcommits.org/en/v1.0.0/), such as "feat: Pick games from chess.com" or "fix(deps)!: ...", and
+their descriptions as the commits' bodies. The script:
 
 1. Stops, releasing nothing, if <sha> is no longer the head of main, as the run of the commit that is will release
    what this one would have, once its build passes. Two pull requests merged one after the other are so released
    once, in order, and an older commit is never released after a newer one.
-2. Reads the titles of the commits since the last release, the highest version among the releases, compared as
-   numbers, up to <sha>.
+2. Reads the commits since the last release, the highest version among the releases, compared as numbers, up to <sha>,
+   from a clone of the repository (see bin/releasing.py).
 3. Stops, releasing nothing, if none of them calls for a release: only the types feat, fix, perf and revert do, and not
    build, chore, ci, docs, refactor, style or test. A title that isn't a Conventional Commit doesn't either, and is
    warned of.
 4. Chooses the version by SemVer: the next major version if a title marks a breaking change, with ! after its type or
    scope, or a commit has a footer BREAKING CHANGE, and below 1.0.0 the next minor version instead; the next minor
    version for a feat; and the next patch version otherwise. With no release yet it is 0.1.0.
-5. Creates the release on <sha>, with notes that GitHub generates from the last release. The release starts the
+5. Writes the notes from the commits, the breaking changes first, each with its section "How to adapt", and creates an
+   annotated tag on <sha> with them, and the release of the tag with the same notes. The release starts the
    repository's own workflows on releases, such as one that builds the images and deploys them.
 
 With --dry-run it prints the release it would make and creates nothing. With --check-title it only checks that the
 title is a Conventional Commit of one of the types, as the reusable workflow check-pr-title.yml does, and exits with 1
 if it isn't.
 
-It runs gh with the token in GH_TOKEN for what it reads, and in WRITE_TOKEN, where set, to create the release. The
+It runs gh with the token in GH_TOKEN for what it reads, and in WRITE_TOKEN, where set, to clone the repository, push
+the tag and create the release, with git, which needs gh as its credential helper (gh auth setup-git) and a tagger. The
 workflow passes the job's token and a token of the organization's GitHub App, as a release created with the job's
 token wouldn't start the repository's workflows. Run by hand, both are your own gh login.
 
@@ -39,58 +41,34 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
+import tempfile
 
-ORG = 'the-backend-project'
-# The types of Conventional Commits that release and deploy an app, and those that don't
-RELEASING_TYPES = ('feat', 'fix', 'perf', 'revert')
-OTHER_TYPES = ('build', 'chore', 'ci', 'docs', 'refactor', 'style', 'test')
-TITLE_PATTERN = re.compile(r'^(?P<type>[A-Za-z]+)(\([^()\s][^()]*\))?(?P<breaking>!)?: \S')
-BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE: ', re.MULTILINE)
+# python3 -I leaves the directory of the script out of sys.path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from releasing import ORG, OTHER_TYPES, RELEASING_TYPES, Failure, clone, commits, gh as run_gh, kind, notes, \
+    tag_and_release  # noqa: E402
+
 VERSION_PATTERN = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
 MAJOR, MINOR, PATCH = 3, 2, 1
 
 
-class Failure(Exception):
-    """Stops the release, with a message for the user."""
-
-
 def gh(*args, write=False):
-    env = dict(os.environ)
-    if write and os.environ.get('WRITE_TOKEN'):
-        env['GH_TOKEN'] = os.environ['WRITE_TOKEN']
-    result = subprocess.run(['gh', *args], capture_output=True, text=True, env=env)
-    if result.returncode != 0:
-        raise Failure(f'gh {" ".join(args)} failed: {result.stderr.strip()}')
-    return result.stdout
+    return run_gh(*args, write=write).stdout
 
 
 def gh_json(*args):
     return json.loads(gh(*args))
 
 
-def kind(message):
-    """The type of the commit's title, lowercased, and whether the commit marks a breaking change, or None for a title
-    that isn't a Conventional Commit of one of the types."""
-    title = message.split('\n', 1)[0].strip()
-    match = TITLE_PATTERN.match(title)
-    if not match:
-        return None
-    commit_type = match.group('type').lower()
-    if commit_type not in RELEASING_TYPES + OTHER_TYPES:
-        return None
-    return commit_type, bool(match.group('breaking')) or bool(BREAKING_FOOTER.search(message))
-
-
-def bump(messages):
+def bump(commits_):
     """The part of the version the commits raise, MAJOR, MINOR, PATCH or None, and the titles that aren't Conventional
     Commits of one of the types."""
     raised, untyped = None, []
-    for message in messages:
-        k = kind(message)
+    for commit in commits_:
+        k = kind(commit.title, commit.body)
         if k is None:
-            untyped.append(message.split('\n', 1)[0].strip())
+            untyped.append(commit.title)
             continue
         commit_type, breaking = k
         if commit_type not in RELEASING_TYPES:
@@ -122,17 +100,6 @@ def last_release(repo):
     return max(versions, key=lambda t: tuple(int(n) for n in t.split('.')), default=None)
 
 
-def messages_since(repo, last, sha):
-    """The messages of the commits after the release up to the commit, or of the last 100 up to it with no release."""
-    if last is None:
-        commits = gh_json('api', f'repos/{ORG}/{repo}/commits?sha={sha}&per_page=100')
-        return [c['commit']['message'] for c in commits]
-    comparison = gh_json('api', f'repos/{ORG}/{repo}/compare/{last}...{sha}')
-    if comparison['status'] not in ('ahead', 'identical'):
-        raise Failure(f'{sha} is not after the release {last} ({comparison["status"]}).')
-    return [c['commit']['message'] for c in comparison['commits']]
-
-
 def release(repo, sha, dry_run):
     """Releases the commit if the commits since the last release call for it, and returns the report and the
     version and URL of the release, which are empty if there is none."""
@@ -140,27 +107,30 @@ def release(repo, sha, dry_run):
     if head != sha:
         return [f'Nothing released: main has moved on from {sha[:7]} to {head[:7]}, whose run releases both.'], '', ''
     last = last_release(repo)
-    messages = messages_since(repo, last, sha)
-    report = []
-    part, untyped = bump(messages)
-    if untyped:
-        report.append('These titles are not Conventional Commits, and so release nothing:')
-        report += [f'- {title}' for title in untyped]
-    since = f'since {last}' if last else 'with no release yet'
-    if not messages:
-        return report + [f'Nothing released: no commit {since}.'], '', ''
-    if part is None:
-        return report + [f'Nothing released: none of the {len(messages)} commits {since} is a '
-                         f'{", ".join(RELEASING_TYPES)}.'], '', ''
-    version = next_version(last, part)
-    reason = {MAJOR: 'a breaking change', MINOR: 'a feat', PATCH: 'a fix, perf or revert'}[part]
-    if dry_run:
-        return report + [f'Would release {version} on {sha[:7]}, for {reason} among the {len(messages)} commits '
-                         f'{since}.'], version, ''
-    url = gh('release', 'create', version, '--repo', f'{ORG}/{repo}', '--target', sha, '--title', version,
-             '--generate-notes', write=True).strip()
-    return report + [f'Released [{version}]({url}) on {sha[:7]}, for {reason} among the {len(messages)} commits '
-                     f'{since}.'], version, url
+    with tempfile.TemporaryDirectory() as work_dir:
+        directory = os.path.join(work_dir, repo)
+        clone(repo, directory)
+        since = commits(directory, last, sha)
+        report = []
+        part, untyped = bump(since)
+        if untyped:
+            report.append('These titles are not Conventional Commits, and so release nothing:')
+            report += [f'- {title}' for title in untyped]
+        range_ = f'since {last}' if last else 'with no release yet'
+        if not since:
+            return report + [f'Nothing released: no commit {range_}.'], '', ''
+        if part is None:
+            return report + [f'Nothing released: none of the {len(since)} commits {range_} is a '
+                             f'{", ".join(RELEASING_TYPES)}.'], '', ''
+        version = next_version(last, part)
+        reason = {MAJOR: 'a breaking change', MINOR: 'a feat', PATCH: 'a fix, perf or revert'}[part]
+        release_notes = notes(since)
+        if dry_run:
+            return report + [f'Would release {version} on {sha[:7]}, for {reason} among the {len(since)} commits '
+                             f'{range_}, with these notes:', '', release_notes], version, ''
+        url = tag_and_release(repo, directory, version, sha, release_notes)
+        return report + [f'Released [{version}]({url}) on {sha[:7]}, for {reason} among the {len(since)} commits '
+                         f'{range_}.'], version, url
 
 
 def check_title(title):
