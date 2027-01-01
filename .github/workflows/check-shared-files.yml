@@ -1,5 +1,5 @@
-# Checks that a repository's copies of the shared files, the skills and the shared conventions in AGENTS.md, are the same
-# as on main of the-backend-project/agents (see "Shared conventions and skills" in the README). The other repositories
+# Checks that a repository's copies of the shared files, the skills, the scripts that start the test databases and the
+# shared conventions in AGENTS.md, are the same as on main of the-backend-project/agents (see "Shared conventions and skills" in the README). The other repositories
 # of the organization call it from a workflow of their own:
 #
 #   jobs:

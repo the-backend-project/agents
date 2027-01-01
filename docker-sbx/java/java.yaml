@@ -55,8 +55,10 @@ capabilities:
         # /var/log/test-images.step, which is removed when it is done, so that the next start can log where the last one
         # was stopped, also when it was killed without a chance to log it itself.
         #
-        # The images are those that the repositories' bin/start-postgres.sh and bin/start-mssql.sh pin, by tag and
-        # digest, one to a line: the CI of each repository checks that its scripts pin images of this list. Archives of
+        # The images are those that bin/start-postgres.sh and bin/start-mssql.sh pin, by tag and digest, one to a line.
+        # The scripts are shared files of agents, which its sync copies into the repositories: a digest is changed in
+        # agents, in the scripts and this list together, and agents' bin/check-test-images.sh checks that the list has
+        # the images the scripts pin, and no others. Archives of
         # images no longer listed are removed from the cache. An image is saved by its tag, as one saved by its digest
         # alone comes back from docker load without a name, and the scripts would pull it again. The tag is moved to
         # the pinned image for that.

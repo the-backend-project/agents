@@ -4,8 +4,9 @@
 #
 #   bin/sync-shared-files.sh [--check] <checkout>
 #
-# The shared files are the skills in SKILLS, copied whole, and the part of AGENTS.md between the markers BEGIN and END,
-# which replaces the same part of the other checkout's AGENTS.md. The rest of that AGENTS.md is the repository's own.
+# The shared files are the skills in SKILLS, copied whole, the scripts and SQL in DATABASE_FILES, which start the test
+# databases and set them up, and the part of AGENTS.md between the markers BEGIN and END, which replaces the same part
+# of the other checkout's AGENTS.md. The rest of that AGENTS.md is the repository's own.
 #
 # Without --check, it also sets up what a repository needs to use the shared files, where it is missing, so that a new
 # repository needs nothing else:
@@ -19,6 +20,15 @@
 set -euo pipefail
 
 SKILLS=(fix release)
+# The same paths as in the workflow Sync the shared files and SHARED_PATHS in bin/open-sync-pull-requests.sh
+DATABASE_FILES=(
+  bin/start-postgres.sh
+  bin/start-mssql.sh
+  test/database.sh
+  test/postgres/init.sql
+  test/mssql/init-server.sql
+  test/mssql/init-database.sql
+)
 BEGIN='<!-- BEGIN shared conventions: copied from the-backend-project/agents, change them there -->'
 END='<!-- END shared conventions -->'
 
@@ -102,8 +112,9 @@ target_workflow="$target_dir/.github/workflows/check-shared-files.yml"
 if [ ! -e "$target_workflow" ] && ! $check; then
   mkdir -p "$(dirname "$target_workflow")"
   cat > "$target_workflow" <<'EOF'
-# Checks that the copies of the files shared by the repositories of the organization, the skills and the shared
-# conventions in AGENTS.md, are the same as in the-backend-project/agents, where they are changed.
+# Checks that the copies of the files shared by the repositories of the organization, the skills, the scripts that start
+# the test databases and the shared conventions in AGENTS.md, are the same as in the-backend-project/agents, where they
+# are changed.
 name: Check the shared files
 
 on:
@@ -131,6 +142,23 @@ for skill in "${SKILLS[@]}"; do
     rm -rf "$target_skill"
     mkdir -p "$(dirname "$target_skill")"
     cp -R "$source_skill" "$target_skill"
+  fi
+done
+for file in "${DATABASE_FILES[@]}"; do
+  source_file="$source_dir/$file"
+  target_file="$target_dir/$file"
+  if $check; then
+    if ! diff "$source_file" "$target_file"; then
+      echo "$file differs from the one in the-backend-project/agents." >&2
+      differs=true
+    elif [ -x "$source_file" ] && [ ! -x "$target_file" ]; then
+      echo "$file must be executable, as in the-backend-project/agents." >&2
+      differs=true
+    fi
+  elif [ "$source_file" != "$target_file" ]; then
+    mkdir -p "$(dirname "$target_file")"
+    rm -f "$target_file"
+    cp -p "$source_file" "$target_file"
   fi
 done
 

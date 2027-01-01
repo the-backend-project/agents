@@ -1,5 +1,5 @@
-# Opens a pull request in each repository of the organization that uses the shared files, the skills and the shared
-# conventions in AGENTS.md, that brings them its copies of the ones on main here, or updates the one that is open (see
+# Opens a pull request in each repository of the organization that uses the shared files, the skills, the scripts that
+# start the test databases and the shared conventions in AGENTS.md, that brings them its copies of the ones on main here, or updates the one that is open (see
 # "Shared conventions and skills" in the README). GITHUB_TOKEN can't push to other repositories, and a pull request it
 # opens doesn't start their checks, so the job uses a token of the organization's GitHub App, whose client id is in the
 # variable SYNC_APP_CLIENT_ID and whose private key is in the secret SYNC_APP_PRIVATE_KEY of this repository.
@@ -13,6 +13,12 @@ on:
       - '.agents/skills/**'
       - 'AGENTS.md'
       - 'bin/sync-shared-files.sh'
+      - 'bin/start-postgres.sh'
+      - 'bin/start-mssql.sh'
+      - 'test/database.sh'
+      - 'test/postgres/init.sql'
+      - 'test/mssql/init-server.sql'
+      - 'test/mssql/init-database.sql'
   workflow_dispatch:
     inputs:
       repositories:
