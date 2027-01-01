@@ -52,8 +52,10 @@ capabilities:
         # sessions started with them use the local model. Claude Code doesn't know the model's id and would assume a
         # window of 1M tokens, so it is told the context, or it would never compact before the server rejects a
         # request. ANTHROPIC_MODEL and the ids of the aliases cover /model and the models that skills and subagents
-        # name. The apiKeyHelper of the claude kit stays: the server ignores the key, and the proxy still adds the
-        # real one to the requests to api.anthropic.com.
+        # name. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, the check for updates and the request for
+        # the session's title, which would push the session's prompt out of LM Studio's cache. The apiKeyHelper of the
+        # claude kit stays: the server ignores the key, and the proxy still adds the real one to the requests to
+        # api.anthropic.com.
         - path: /home/agent/.local/share/claude-local/env
           mode: "0644"
           content: |
@@ -67,6 +69,7 @@ capabilities:
             export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${{ kit.args.context }}
             export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${{ kit.args.output }}
             export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+            export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
         - path: /home/agent/.local/bin/claude-local
           mode: "0755"
           content: |

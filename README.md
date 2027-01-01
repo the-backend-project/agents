@@ -781,7 +781,7 @@ The tools act in the IDE on the host, outside the sandbox: they can change the p
 configurations and database queries, and debug. Keep "Run shell commands or run configurations without confirmation
 (brave mode)" on that settings page turned off, so the IDE asks you before it runs one. IntelliJ takes another port
 when 64342 is in use: "Copy HTTP Stream Config" on the settings page shows the port it has, which you give the kit with
-`--kit-arg port=<port>` when you create the sandbox.
+`--kit-arg intellij-mcp.port=<port>` when you create the sandbox.
 
 ## What the agents can do in the sandbox
 
@@ -1325,10 +1325,11 @@ both, online and offline. The kit allows only the server's port on the host's `l
 [Running the agents from an editor](#running-the-agents-from-an-editor)), and Anthropic's hosts stay allowed, as the
 rules of the kits add up.
 
-In the terminal, start a session with the local model with:
+In the terminal, start a session with the local model in a worktree, as `sbx exec` otherwise starts in the
+workspace, outside any repository:
 
 ```shell
-sbx exec -it backend-claude claude-local
+sbx exec -it -w <worktree> backend-claude /home/agent/.local/bin/claude-local
 ```
 
 In Air, add an entry for it next to Claude's in `agent_servers` in `~/.jetbrains/acp.json`, the same but for the name
@@ -1348,23 +1349,26 @@ Both commands set the environment that points Claude Code at the server: `ANTHRO
 `http://host.docker.internal:8080`; `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`,
 `ANTHROPIC_DEFAULT_FABLE_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL` at `qwen/qwen3-coder-30b`, so that `/model` and the
 models that skills and subagents name go to the server too; `ANTHROPIC_DEFAULT_HAIKU_MODEL` at the same model, so that
-Claude Code's small, fast requests, such as session titles, work offline as well; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at
-`65536`; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` at `8192`; and `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. The model ids are the ones
+Claude Code's small, fast requests work offline as well; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at
+`65536`; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` at `8192`; `CLAUDE_CODE_ATTRIBUTION_HEADER=0`; and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The model ids are the ones
 the server lists in its `/v1/models`: pass others with `--kit-arg model=<id>` and `--kit-arg haiku=<id>`, and another
-port with `--kit-arg claude-local-model.port=<port>`. `sbx create` gives an arg without the kit's name to every kit
-that declares it, and [intellij-mcp](docker-sbx/intellij-mcp) has a `port` too, so name the kit for `port` and
-`context`.
+port with `--kit-arg claude-local-model.port=<port>`: `sbx create` gives an arg without the kit's name to every kit
+that declares it, and [intellij-mcp](docker-sbx/intellij-mcp) has a `port` too.
 
 Claude Code doesn't know the local model's id and would assume a window of 1M tokens, so it would never compact the
 conversation before the server rejects a request that exceeds its context: pass the context the model is loaded with
-as `--kit-arg claude-local-model.context=<tokens>`. It also keeps room in the window for a reply as long as the most it may write, 32000
+as `--kit-arg context=<tokens>`. It also keeps room in the window for a reply as long as the most it may write, 32000
 tokens by default, which would have it compact at about 32k of 64k; with 8192 it compacts at about 44k. Pass another
 limit with `--kit-arg output=<tokens>`. Claude Code's `apiKeyHelper`, which the `claude` kit sets up, stays: the
 server ignores the key it sends.
 
-As [#62](https://github.com/the-backend-project/agents/issues/62) found for Vibe, LM Studio keeps only the last prompt
-it read, so a small request between two of a session's messages pushes the session's prompt out, and the next message
-reads it all again.
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off what Claude Code sends besides the session's requests: telemetry,
+the check for updates, and the request for a title, which Claude Code otherwise sends to the server with the session's
+first message. As [#62](https://github.com/the-backend-project/agents/issues/62) found for Vibe, LM Studio keeps only
+the last prompt it read, so that request would push the session's prompt out, and the next message would read it all
+again. Auto mode, the sandbox's default, sends the server no requests of its own: it let a session delete a file,
+which the default mode refused, with only the session's requests reaching the server.
 
 Load the model with at least 64k of context, so that the conversation has room next to Claude Code's prompt and tools,
 and with the context the kit tells Claude Code. On a Mac with 36 GB, use
@@ -1374,8 +1378,12 @@ ran out of GPU memory with Qwen at 64k once a prompt reached about 21k tokens. W
 
 ```shell
 lms server start --port 8080
-lms load qwen/qwen3-coder-30b --context-length 65536
+lms load qwen/qwen3-coder-30b --context-length 65536 --parallel 1
 ```
+
+As for Vibe (see [Working offline](#working-offline)), `--parallel 1` gives the one session the whole context,
+instead of a quarter of it, and the context needs setting under My Models in LM Studio too, or a model the server
+loads by itself gets 4096 tokens, which Claude Code's first request doesn't fit in.
 
 Outside a repository, Claude Code's prompt and tools took about 6k tokens of a request, and 9k of the context with the
 skills and instructions of the user's own settings, where Vibe's take about 16k.
