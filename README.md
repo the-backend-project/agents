@@ -10,7 +10,8 @@ This repository holds what the agents need in every repository of the organizati
 - The skills [`/fix`](#the-fix-skill) and [`/release`](#the-release-skill), and the conventions that every repository's
   agents follow, which each repository copies (see [Shared conventions and skills](#shared-conventions-and-skills)).
 - The [kits](#sandboxing) for running the agents in a Docker Sandbox, in [docker-sbx](docker-sbx):
-  [base](docker-sbx/base), which every sandbox has, [github-packages](docker-sbx/github-packages), for the
+  [base](docker-sbx/base), which every sandbox has, [java](docker-sbx/java), with the toolchain of the repositories
+  written in Java, [github-packages](docker-sbx/github-packages), for the
   repositories that build on the backend's libraries, [vibe](docker-sbx/vibe), which Vibe's sandboxes are created
   from, and [intellij-mcp](docker-sbx/intellij-mcp), [web](docker-sbx/web),
   [vibe-local-model](docker-sbx/vibe-local-model) and [claude-local-model](docker-sbx/claude-local-model), which you
@@ -24,7 +25,7 @@ This repository holds what the agents need in every repository of the organizati
 - The [workflow that releases](#releasing) the library of a repository, on a schedule or by hand.
 
 What only one repository needs stays in that repository: how to build and test it in its `AGENTS.md`, its own skills,
-and a kit with its toolchain, such as `backend`'s Java kit, described in
+and what its agents need besides the shared kits, such as the test databases of `backend`, described in
 [Working with coding agents](https://the-backend-project.github.io/backend/coding-agents/) on its documentation site.
 
 ## The `/fix` skill
@@ -456,8 +457,8 @@ How much an agent can do in a repository depends on what the repository has:
 - In any Git repository in the directory, the agent can read and change the code and commit. It can push and open pull
   requests where its GitHub account has access.
 - It can build and test the code only with the tools the sandbox has, and the hosts it may reach. The base kit has
-  neither: each toolchain needs a kit that adds it and allows its package registry, such as `backend`'s Java kit, or
-  the [web kit](#letting-the-sandbox-reach-the-web).
+  neither: each toolchain needs a kit that adds it and allows its package registry, such as the
+  [Java kit](#the-java-kit), or the [web kit](#letting-the-sandbox-reach-the-web).
 - An `AGENTS.md` tells the agent the repository's conventions, and how to build and test it.
 - [`/fix`](#the-fix-skill) works in a repository that has the skill and belongs to the organization, whose board it
   uses. It skips the steps for what the repository doesn't have, such as architecture rules, a documentation site or an
@@ -486,9 +487,9 @@ the default of its arg `version`, which a pull request moves to the latest on
   adding a `Co-Authored-By` trailer to commit messages, and git from committing before its user is set (see
   [Setting up the sandboxes](#setting-up-the-sandboxes)), as either would put a `Co-authored-by` trailer in
   the commit on `main` when the pull request is squash-merged.
-- The kit of each repository whose code the agent builds and tests, with its toolchain and the hosts it needs, such as
-  `backend`'s Java kit, with the JDK, Maven, and the hosts its build needs, such as the registries of the images of its
-  test databases, which run in the sandbox's own Docker.
+- The kit of the toolchain of the repositories whose code the agent builds and tests, with the hosts their builds
+  need, such as [docker-sbx/java](docker-sbx/java), with the JDK, Maven, and the registries of the images of the test
+  databases, which run in the sandbox's own Docker (see [The Java kit](#the-java-kit)).
 - [docker-sbx/github-packages](docker-sbx/github-packages), for the repositories that read the backend's libraries
   from GitHub Packages, such as `transport-kafka`, see [Reading from GitHub Packages](#reading-from-github-packages).
 - [docker-sbx/intellij-mcp](docker-sbx/intellij-mcp), [docker-sbx/web](docker-sbx/web),
@@ -561,7 +562,7 @@ repos=~/repos              # the main checkouts and their worktrees
 memory=24g                 # the sandbox's memory
 base='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/base'
 vibe='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/vibe'
-java='git+https://github.com/the-backend-project/backend.git#ref=main&dir=.agents/docker-sbx/java'
+java='git+https://github.com/the-backend-project/agents.git#ref=main&dir=docker-sbx/java'
 mkdir -p "$repos"
 ```
 
@@ -675,6 +676,27 @@ sbx exec backend-claude git config --global user.name <account>
 sbx exec backend-claude git config --global user.email <id>+<account>@users.noreply.github.com
 ```
 
+## The Java kit
+
+The kit [docker-sbx/java](docker-sbx/java) is for the repositories written in Java, such as `backend`,
+`identity-provider` and `ncpeh-demo`. It adds the JDK (Temurin, as in CI) and Maven to the agent's image, Graphviz, and
+the headless Chromium of [Playwright](https://playwright.dev/python/) in `/opt/playwright`, with which `backend`'s
+`bin/render-diagram.sh` renders the diagrams of its docs, Mermaid and Graphviz, to PNG files for the agent to look at.
+It imports the CA of the sandbox's proxy into Java's trust store, and allows the hosts that building and testing the
+repositories needs: Maven Central, PyPI (for the docs), unpkg.com (for Mermaid, which the docs load from there) and the
+registries of the test databases' images, Docker Hub and Microsoft's, which the repositories' `bin/start-postgres.sh`
+and `bin/start-mssql.sh` pull from to run them in the sandbox's own Docker. While the sandbox is installed, it allows
+PyPI and Playwright's CDN as well. It goes with the [base kit](docker-sbx/base), which allows GitHub and the package
+sources that its install hooks use.
+
+The kit pins the version of Playwright that `backend`'s `bin/render-diagram.sh` pins too, for where it installs
+Playwright itself, outside the sandbox. Move both together: with another version in `/opt/playwright`, the script uses
+that one, and warns. The kit is used only by its URL, as in [Creating the sandbox](#creating-the-sandbox), and not
+copied into the repositories, as no repository's CI uses it.
+
+What the kit lets an agent do with the test databases, and the page size they need, is described in
+[Working with coding agents](https://the-backend-project.github.io/backend/coding-agents/) of `backend`.
+
 ## Reading from GitHub Packages
 
 The repositories that build on the backend's libraries, such as `transport-kafka`, read them from GitHub Packages
@@ -686,7 +708,8 @@ proxy unless its `settings.xml` names it, so Maven gets `401 Unauthorized` there
 `github-packages`, whose token the proxy adds to the requests to `maven.pkg.github.com`. At every start of the sandbox
 it writes `~/.m2/settings.xml`, which sends Maven through the proxy. The file names no server, so a repository of
 GitHub Packages may have any id in the pom, such as `github` or `github-backend`. The kit leaves a `settings.xml` it
-didn't write as it is. It needs a kit with Maven that makes Java trust the proxy's CA, such as `backend`'s Java kit.
+didn't write as it is. It needs a kit with Maven that makes Java trust the proxy's CA, such as the
+[Java kit](#the-java-kit).
 
 1. Give the agent's `gh` login the scope `read:packages`, on the host:
 

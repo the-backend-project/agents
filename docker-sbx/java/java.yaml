@@ -1,0 +1,76 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Java
+description: >-
+  The JDK, Maven, Graphviz and a headless Chromium, and the hosts that building and testing the Java repositories of
+  the-backend-project, such as backend, and checking their documentation need. Goes with the base kit of
+  the-backend-project/agents, which allows GitHub and the package sources that the install hooks below update.
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        allow:
+          # Playwright, from PyPI, and the build of Chromium that it downloads from its CDN.
+          - pypi.org:443
+          - files.pythonhosted.org:443
+          - cdn.playwright.dev:443
+      runtime:
+        allow:
+          # Maven Central, where the build resolves dependencies and plugins from.
+          - repo.maven.apache.org:443
+          # Zensical, which backend's bin/serve-docs.sh installs into .venv.
+          - pypi.org:443
+          - files.pythonhosted.org:443
+          # Mermaid, which the pages of backend's documentation load, like its bin/render-diagram.sh does.
+          - unpkg.com:443
+          # The images of the test databases, which the repositories' bin/start-postgres.sh pulls from Docker Hub and
+          # their bin/start-mssql.sh from Microsoft's registry, to run them in the sandbox's Docker. Microsoft's
+          # registry hands out the layers from a host in the client's region.
+          - registry-1.docker.io:443
+          - auth.docker.io:443
+          - production.cloudfront.docker.com:443
+          - mcr.microsoft.com:443
+          - "*.data.mcr.microsoft.com:443"
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # The diagrams of the documentation are drawn with Graphviz. Playwright, below, runs a Node.js of its own, which
+        # needs libatomic1 on arm64.
+        - command: apt-get update && apt-get install -y --no-install-recommends graphviz libatomic1
+          user: "0"
+        # backend's bin/render-diagram.sh draws the diagrams of the documentation with a headless Chromium, which it
+        # drives with Playwright, so that the agent can look at them. Playwright's build of Chromium is used, because
+        # Ubuntu's chromium package only installs the snap, which doesn't run in the sandbox. Playwright installs the
+        # libraries Chromium needs with apt, on Debian and Ubuntu alike. The marker file is written once Playwright and
+        # Chromium are both installed, and bin/render-diagram.sh checks for it. As the hooks run again when a kit is
+        # added to the sandbox, the hook installs again only if the marker of this version is missing, so that an
+        # install that failed partway is done anew, but an earlier one isn't downloaded again.
+        #
+        # The version is the one PLAYWRIGHT_VERSION pins in backend's bin/render-diagram.sh, which installs it outside
+        # the sandbox: move both together. With another version in /opt/playwright, the script uses that one, and warns.
+        #
+        # python3-venv is installed only where python3 can't create a virtual environment yet: in Claude Code's image,
+        # python3 is a newer Python than Debian's, which the package would replace.
+        - command: >-
+            version=1.65.3;
+            if [ ! -f "/opt/playwright/installed-$version" ]; then
+            { python3 -c 'import ensurepip, venv' 2>/dev/null
+            || apt-get install -y --no-install-recommends python3-venv > /dev/null; }
+            && rm -rf /opt/playwright
+            && python3 -m venv /opt/playwright
+            && /opt/playwright/bin/pip install --quiet "playwright==$version"
+            && PLAYWRIGHT_BROWSERS_PATH=/opt/playwright/browsers
+            /opt/playwright/bin/playwright install --with-deps --only-shell chromium > /dev/null
+            && touch "/opt/playwright/installed-$version";
+            fi
+          user: "0"
+        # The sandbox's proxy signs the connections it adds credentials to with a CA of its own, which Java has to trust
+        # as well. The hooks run again when a kit is added to the sandbox, so an earlier import is replaced.
+        - command: >-
+            /opt/jdk/bin/keytool -delete -cacerts -storepass changeit -alias sandbox-proxy > /dev/null 2>&1;
+            /opt/jdk/bin/keytool -importcert -noprompt -cacerts -storepass changeit -alias sandbox-proxy
+            -file /usr/local/share/ca-certificates/proxy-ca.crt
+          user: "0"
