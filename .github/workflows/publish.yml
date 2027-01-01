@@ -1,0 +1,294 @@
+# Publishes what a release of a repository of the organization builds, from the repository's workflow on releases (see
+# "Publishing a release" in the README): the images of its apps, to ghcr.io and other registries, and its library, to
+# GitHub Packages and Maven Central. The tool of the-backend-project/publish does the publishing, run as the image in
+# PUBLISH_IMAGE, pinned by its digest, which a release of the tool raises. What Actions does well stays here: the
+# logins, one job for each image, so that re-running the failed jobs of a run builds only the images that failed, the
+# permissions and the concurrency.
+#
+#   jobs:
+#     publish:
+#       uses: the-backend-project/agents/.github/workflows/publish.yml@main
+#       permissions:
+#         contents: read
+#         packages: write
+#       with:
+#         version: ${{ github.event.release.tag_name }}
+#         images: >-
+#           [{"image": "kibitzer-api", "dockerfile": "modules/api/Dockerfile",
+#             "maven-args": "package -DskipTests -pl :kibitzer-api -am"}]
+#
+# An image is built with docker buildx into an OCI image layout, for linux/amd64, with the labels that link its package
+# to the repository and show its version, after the Maven build its maven-args give, if any, at the release's version.
+# The tool pushes it to each registry of registries, as <registry>/<image>:<version>. The library is built with
+# mvn deploy into a directory, after the images, and the tool deploys it from there.
+name: Publish a release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version of the release, its tag, such as 0.3.0
+        type: string
+        required: true
+      images:
+        description: >-
+          The images to build and push, as a JSON array of objects, each with image, the name of the image, such as
+          kibitzer-api, dockerfile, its Dockerfile, context, the directory docker buildx builds in, . by default, and
+          maven-args, the arguments of the mvn run before docker buildx, such as
+          package -DskipTests -pl :kibitzer-api -am, or none
+        type: string
+        default: '[]'
+      registries:
+        description: >-
+          Where each image is pushed, as <registry>/<namespace>, separated by spaces, such as
+          ghcr.io/the-backend-project myregistry.azurecr.io/the-backend-project. The first is where image-properties
+          finds the images. A registry of Azure needs environment.
+        type: string
+        default: ghcr.io/the-backend-project
+      environment:
+        description: >-
+          The GitHub environment of the jobs that push images, whose variables AZURE_CLIENT_ID, AZURE_TENANT_ID and
+          AZURE_SUBSCRIPTION_ID name the service principal that logs in to a registry of Azure with OpenID Connect, as
+          deploy-azure's bin/bootstrap-github.sh sets up, or empty for none
+        type: string
+        default: ''
+      build:
+        description: The name of the build whose Maven repository set-up-maven restores
+        type: string
+        default: verify
+      servers:
+        description: >-
+          The ids of the repositories in GitHub Packages that the poms name, separated by spaces, as for set-up-maven
+        type: string
+        default: github
+      timeout-minutes:
+        description: How long the build of an image may take, as a native image takes long
+        type: number
+        default: 45
+      library:
+        description: Whether to publish the library too, built with mvn deploy, after the images
+        type: boolean
+        default: false
+      library-maven-args:
+        description: More arguments of the mvn deploy that builds the library, such as -pl of the modules to publish
+        type: string
+        default: ''
+      image-properties:
+        description: >-
+          Images of the release that the library names, one <property>=<image> on each line, such as
+          provisionImage=deploy-azure-provision: mvn deploy gets -D<property>=<image pinned by its digest>, as the first
+          registry of registries has it
+        type: string
+        default: ''
+      github-packages:
+        description: Whether to deploy the library to the GitHub Packages of the repository
+        type: boolean
+        default: true
+      maven-central:
+        description: >-
+          Whether to publish the library to Maven Central, with the secrets MAVEN_CENTRAL_USERNAME and
+          MAVEN_CENTRAL_PASSWORD, a user token of the Central Portal, and MAVEN_GPG_PRIVATE_KEY and
+          MAVEN_GPG_PASSPHRASE, the key that signs
+        type: boolean
+        default: false
+      central-publishing:
+        description: >-
+          automatic, for the Central Portal to publish the library once it is valid, or user-managed, for someone to
+          publish it there
+        type: string
+        default: automatic
+    secrets:
+      MAVEN_CENTRAL_USERNAME:
+        required: false
+      MAVEN_CENTRAL_PASSWORD:
+        required: false
+      MAVEN_GPG_PRIVATE_KEY:
+        required: false
+      MAVEN_GPG_PASSPHRASE:
+        required: false
+    outputs:
+      coordinates:
+        description: The groupId:artifactId:version of each artifact of the library published, separated by spaces
+        value: ${{ jobs.library.outputs.coordinates }}
+
+env:
+  # The tool, ghcr.io/the-backend-project/publish at a release, pinned by its digest. The release workflow of
+  # the-backend-project/publish raises it with a pull request.
+  PUBLISH_IMAGE: ghcr.io/the-backend-project/publish@sha256:e0a3353667fca60719d7b1ff76a8716b33c6bd1def46effc8e629bd7ec8dfd26
+  VERSION: ${{ inputs.version }}
+  REGISTRIES: ${{ inputs.registries }}
+
+jobs:
+  images:
+    if: inputs.images != '[]' && inputs.images != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    # Fails a hanging build rather than waiting for GitHub's limit of 6 hours
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # One run for each image of a release at a time, such as a run and its re-run
+    concurrency:
+      group: publish-${{ github.repository }}-${{ inputs.version }}-${{ matrix.image }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      # Reads the libraries of the build from GitHub Packages, and pushes the images to ghcr.io
+      packages: write
+      # Logs in to Azure with OpenID Connect, for a registry of Azure
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.images) }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      DOCKERFILE: ${{ matrix.dockerfile }}
+      CONTEXT: ${{ matrix.context || '.' }}
+      IMAGE_MAVEN_ARGS: ${{ matrix.maven-args }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Maven
+        if: matrix.maven-args
+        uses: the-backend-project/agents/.github/actions/set-up-maven@main
+        with:
+          build: ${{ inputs.build }}
+          servers: ${{ inputs.servers }}
+      # The modules depending on each other at the release version have no recorded checksums, so missing checksums are
+      # allowed when building, while mismatches still fail it. versions:set resolves only what was recorded.
+      - name: Build the jars
+        if: matrix.maven-args
+        run: |
+          mvn -B versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false \
+            -Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=true
+          # shellcheck disable=SC2086 # The arguments are split at spaces
+          mvn -B $IMAGE_MAVEN_ARGS -Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # A builder that writes OCI image layouts
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      # Without quick build mode (-Ob) and without attestations, as the images were built before the tool
+      - name: Build the image
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false -f "$DOCKERFILE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --output "type=oci,dest=$RUNNER_TEMP/image,tar=false" "$CONTEXT"
+      - name: Set up the tool
+        uses: the-backend-project/agents/.github/actions/set-up-publish@issue-74-create-the-repository-publish
+        with:
+          image: ${{ env.PUBLISH_IMAGE }}
+      - name: Log in to ghcr.io
+        if: contains(inputs.registries, 'ghcr.io')
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Azure
+        if: contains(inputs.registries, '.azurecr.io')
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # az acr login runs docker login with a token of the registry, which the tool takes
+      - name: Log in to the registries of Azure
+        if: contains(inputs.registries, '.azurecr.io')
+        run: |
+          for registry in $REGISTRIES; do
+            host=${registry%%/*}
+            case $host in
+              *.azurecr.io) az acr login --name "${host%.azurecr.io}" ;;
+            esac
+          done
+      # The tool tries again a push that ghcr.io denies while it sets up a new package, and reports the digest
+      - name: Push the image
+        run: |
+          targets=()
+          for registry in $REGISTRIES; do targets+=(--to "$registry/$IMAGE:$VERSION"); done
+          publish push-image --layout "$RUNNER_TEMP/image" "${targets[@]}" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION"
+
+  # The library, once its images are published, as it may name them by digest (image-properties). It also runs when
+  # there are no images, but not when one failed.
+  library:
+    needs: images
+    if: inputs.library && !cancelled() && !failure()
+    runs-on: ubuntu-latest
+    # The Central Portal may take half an hour to publish
+    timeout-minutes: 90
+    concurrency:
+      group: publish-${{ github.repository }}-${{ inputs.version }}-library
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      # Reads the libraries of the build, and the images of the release, and deploys the library to GitHub Packages
+      packages: write
+    outputs:
+      coordinates: ${{ steps.deploy.outputs.coordinates }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Maven
+        uses: the-backend-project/agents/.github/actions/set-up-maven@main
+        with:
+          build: ${{ inputs.build }}
+          servers: ${{ inputs.servers }}
+      - name: Set up the tool
+        uses: the-backend-project/agents/.github/actions/set-up-publish@issue-74-create-the-repository-publish
+        with:
+          image: ${{ env.PUBLISH_IMAGE }}
+      - name: Log in to ghcr.io
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pin the images the library names
+        id: images
+        if: inputs.image-properties != ''
+        run: |
+          registry=${REGISTRIES%% *}
+          properties=
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            property=${line%%=*}
+            image=$(publish digest "$registry/${line#*=}:$VERSION")
+            echo "$property: \`$image\`" | tee -a "$GITHUB_STEP_SUMMARY"
+            properties="$properties -D$property=$image"
+          done <<< "$IMAGE_PROPERTIES"
+          echo "properties=$properties" >> "$GITHUB_OUTPUT"
+        env:
+          IMAGE_PROPERTIES: ${{ inputs.image-properties }}
+      # The plugins of the deployment are resolved only here, so their checksums may be missing, while mismatches still
+      # fail the build. The tests have run on main, which the release is made from.
+      - name: Build the library
+        run: |
+          mvn -B versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false \
+            -Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=true
+          # shellcheck disable=SC2086 # The arguments are split at spaces
+          mvn -B deploy -DskipTests -DaltDeploymentRepository="staging::file:$RUNNER_TEMP/staging" \
+            -Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=false $PROPERTIES $LIBRARY_MAVEN_ARGS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROPERTIES: ${{ steps.images.outputs.properties }}
+          LIBRARY_MAVEN_ARGS: ${{ inputs.library-maven-args }}
+      - name: Publish the library
+        id: deploy
+        run: |
+          options=()
+          if [ "$GITHUB_PACKAGES" = true ]; then
+            options+=(--repository "github=https://maven.pkg.github.com/$GITHUB_REPOSITORY")
+          fi
+          if [ "$MAVEN_CENTRAL" = true ]; then
+            options+=(--central --central-publishing "$CENTRAL_PUBLISHING")
+          fi
+          publish deploy-maven --staging "$RUNNER_TEMP/staging" "${options[@]}"
+        env:
+          GITHUB_PACKAGES: ${{ inputs.github-packages }}
+          MAVEN_CENTRAL: ${{ inputs.maven-central }}
+          CENTRAL_PUBLISHING: ${{ inputs.central-publishing }}
+          PUBLISH_GITHUB_USERNAME: ${{ github.actor }}
+          PUBLISH_GITHUB_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          PUBLISH_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          PUBLISH_GPG_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          PUBLISH_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
