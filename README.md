@@ -710,6 +710,13 @@ created. At every start, in the background, a hook loads from it each image that
 image it doesn't hold yet and saves it there, which takes about 750 MB for both. It logs to
 `/var/log/test-images.log`. A database started before the hook is done may still pull its image.
 
+The hook doesn't keep the sandbox running: a sandbox stops once no session is attached to it, and the hook stops with
+it, also in the middle of a pull, which for the image of Azure SQL can take the better part of an hour. The next start
+logs where the last one was stopped, as `the last start was stopped while pulling …`, and goes on from there, as the
+layers pulled so far stay in the sandbox's Docker until the sandbox is removed. So the first fill of the cache may take
+a few sessions. To have it done in one, keep a session open until the log says `done`, or start the databases, whose
+images the hook then saves at the next start.
+
 The images are those that the repositories' `bin/start-postgres.sh` and `bin/start-mssql.sh` pin, by tag and digest,
 listed in the hook in [java.yaml](docker-sbx/java/java.yaml). A new digest in the scripts goes into that list too, and
 the CI of each repository checks that its scripts pin images of the list. The hook removes the images of digests no
