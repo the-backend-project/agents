@@ -4,8 +4,9 @@ kind: mixin
 displayName: Java
 description: >-
   The JDK, Maven, Graphviz and a headless Chromium, and the hosts that building and testing the Java repositories of
-  the-backend-project, such as backend, and checking their documentation need. Goes with the base kit of
-  the-backend-project/agents, which allows GitHub and the package sources that the install hooks below update.
+  the-backend-project, such as backend, and checking their documentation need, and a cache of the images of the test
+  databases that outlives the sandbox. Goes with the base kit of the-backend-project/agents, which allows GitHub and
+  the package sources that the install hooks below update.
 
 capabilities:
   - type: com.docker.sandbox/network-policy@1
@@ -34,8 +35,81 @@ capabilities:
           - mcr.microsoft.com:443
           - "*.data.mcr.microsoft.com:443"
 
+  # A cache of the images of the test databases, which outlives the sandbox: a sandbox's own Docker store is deleted with
+  # the sandbox, and pulling the images again through the proxy takes long. The saved images take about 750 MB. The size
+  # can't change without removing the volume, as a create with another size than the retained volume's is refused.
+  - type: com.docker.sandbox/volume@1
+    description: The images of the test databases
+    config: {path: /var/cache/test-images, size: 2g}
+
   - type: com.docker.sandbox/lifecycle@1
     config:
+      startup:
+        # Loads the images of the test databases that Docker doesn't have from the cache, and pulls those the cache
+        # doesn't have yet and saves them there, so that a recreated sandbox doesn't pull them again. It runs in the
+        # background, so that it doesn't hold up the start, and logs to /var/log/test-images.log.
+        #
+        # A background hook doesn't keep the sandbox running: once no session is attached, the sandbox stops, and the
+        # hook with it, also in the middle of a pull. The layers pulled so far stay in Docker's store until the sandbox
+        # is removed, so the next start goes on from there. The step the hook is on is kept in
+        # /var/log/test-images.step, which is removed when it is done, so that the next start can log where the last one
+        # was stopped, also when it was killed without a chance to log it itself.
+        #
+        # The images are those that the repositories' bin/start-postgres.sh and bin/start-mssql.sh pin, by tag and
+        # digest, one to a line: the CI of each repository checks that its scripts pin images of this list. Archives of
+        # images no longer listed are removed from the cache. An image is saved by its tag, as one saved by its digest
+        # alone comes back from docker load without a name, and the scripts would pull it again. The tag is moved to
+        # the pinned image for that.
+        - command: |
+            images='
+            postgres:18.4@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+            mcr.microsoft.com/mssql/azure-sql-db-server:latest@sha256:a3591ad6a6b0e47e768de141cd211c0bef2bf0b739cec0ff21b777894d6b411a
+            '
+            cache=/var/cache/test-images
+            marker=/var/log/test-images.step
+            exec >> /var/log/test-images.log 2>&1
+            echo "$(date -u +%FT%TZ) starting"
+            if [ -f "$marker" ]; then echo "the last start was stopped while $(cat "$marker")"; fi
+            step() { echo "$1"; echo "$1" > "$marker"; }
+            step "waiting for Docker"
+            tries=0
+            until docker info > /dev/null 2>&1; do
+              tries=$((tries + 1))
+              if [ "$tries" -gt 60 ]; then echo "Docker doesn't answer"; rm -f "$marker"; exit 1; fi
+              sleep 2
+            done
+            keep=
+            for image in $images; do keep="$keep ${image#*@sha256:}.tar"; done
+            for archive in "$cache"/*; do
+              [ -e "$archive" ] || continue
+              case " $keep " in
+                *" ${archive##*/} "*) ;;
+                *) echo "removing $archive"; rm -rf "$archive" ;;
+              esac
+            done
+            for image in $images; do
+              tag=${image%@*}
+              archive=$cache/${image#*@sha256:}.tar
+              if [ -f "$archive" ] && ! docker image inspect "$image" > /dev/null 2>&1; then
+                step "loading $image"
+                docker load -q -i "$archive" || { echo "removing $archive, which doesn't load"; rm -f "$archive"; }
+              fi
+              [ ! -f "$archive" ] || continue
+              if ! docker image inspect "$image" > /dev/null 2>&1; then
+                step "pulling $image"
+                docker pull -q "$image" > /dev/null || continue
+              fi
+              step "saving $image"
+              docker tag "$image" "$tag" \
+                && docker save -o "$archive.part" "$tag" \
+                && mv "$archive.part" "$archive" \
+                || rm -f "$archive.part"
+            done
+            rm -f "$marker"
+            echo "$(date -u +%FT%TZ) done"
+          user: "0"
+          background: true
+          description: Keep the images of the test databases in the cache
       install:
         # The diagrams of the documentation are drawn with Graphviz. Playwright, below, runs a Node.js of its own, which
         # needs libatomic1 on arm64.

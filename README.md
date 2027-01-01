@@ -541,7 +541,8 @@ that talks to agents over ACP.
 > with `sbx rm`, create it again, with the kits it had, such as [intellij-mcp](#intellijs-tools-in-the-sandbox) and
 > [web](#letting-the-sandbox-reach-the-web), and [set it up](#setting-up-the-sandboxes) again, with its secrets and git
 > user. Approve again the credentials that kits such as [github-packages](#reading-from-github-packages) ask for. It
-> starts with empty caches, such as Maven's repository.
+> starts with empty caches, such as Maven's repository, but for the volumes of kits, such as the
+> [cache of the test databases' images](#the-cache-of-the-test-databases-images), which come back.
 
 Set the directory and the kits for the commands below, with your own path and the kits of the repositories you work
 on, here `backend`'s. The directory is created if it doesn't exist. `backend`'s test databases need the sandbox to
@@ -698,6 +699,40 @@ copied into the repositories, as no repository's CI uses it.
 
 What the kit lets an agent do with the test databases, and the page size they need, is described in
 [Working with coding agents](https://the-backend-project.github.io/backend/coding-agents/) of `backend`.
+
+### The cache of the test databases' images
+
+A sandbox's own Docker keeps its images only as long as the sandbox: they are deleted with it, and a recreated sandbox
+would pull them again, which through the sandbox's proxy takes long (the image of Azure SQL is 2.8 GB unpacked). The
+kit keeps them in a [volume](https://docs.docker.com/sandboxes-cli/use-kits/#keep-kit-data-when-recreating-a-sandbox)
+of 2 GB at `/var/cache/test-images`, which outlives the sandbox and comes back when a sandbox of the same name is
+created. At every start, in the background, a hook loads from it each image that Docker doesn't have, and pulls each
+image it doesn't hold yet and saves it there, which takes about 750 MB for both. It logs to
+`/var/log/test-images.log`. A database started before the hook is done may still pull its image.
+
+The hook doesn't keep the sandbox running: a sandbox stops once no session is attached to it, and the hook stops with
+it, also in the middle of a pull, which for the image of Azure SQL can take the better part of an hour. The next start
+logs where the last one was stopped, as `the last start was stopped while pulling …`, and goes on from there, as the
+layers pulled so far stay in the sandbox's Docker until the sandbox is removed. So the first fill of the cache may take
+a few sessions. To have it done in one, keep a session open until the log says `done`, or start the databases, whose
+images the hook then saves at the next start.
+
+The images are those that the repositories' `bin/start-postgres.sh` and `bin/start-mssql.sh` pin, by tag and digest,
+listed in the hook in [java.yaml](docker-sbx/java/java.yaml). A new digest in the scripts goes into that list too, and
+the CI of each repository checks that its scripts pin images of the list. The hook removes the images of digests no
+longer listed from the cache. It saves an image by its tag, and moves the tag to the pinned image for that, as an image
+saved by its digest alone comes back without a name, and the scripts would pull it again.
+
+The volume is kept when the sandbox is removed. List the volumes of a sandbox, also after it is removed, and remove one
+with:
+
+```shell
+sbx volume ls --sandbox <name>
+sbx volume rm <volume>
+```
+
+Its size can't change without removing it: a sandbox whose kit asks for another size than the retained volume has is
+refused when it is created, so remove the volume first when the kit's size changes.
 
 ## Reading from GitHub Packages
 
