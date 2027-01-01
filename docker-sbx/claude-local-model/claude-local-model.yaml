@@ -3,53 +3,35 @@ schemaVersion: "3"
 kind: mixin
 displayName: A local model for Claude Code
 description: >-
-  Lets Claude Code in the sandbox use a model served on the host by an Anthropic-compatible server, such as LM Studio,
-  next to Anthropic's, so that it works without a network connection
+  Adds the commands claude-local and claude-local-acp, which start Claude Code, and Air's claude-agent-acp, with a
+  model served on the host by an Anthropic-compatible server, such as LM Studio or llama-server, so that they work
+  without a network connection. claude itself keeps using Anthropic's models.
 
 args:
   port:
     default: "8080"
     pattern: '^[0-9]+$'
-    description: The port of the model server on the host. Pass url too when you change it.
-  url:
-    default: "http://host.docker.internal:8080"
-    pattern: '^http://host\.docker\.internal:[0-9]+$'
-    description: The base URL of the model server, without a path, exported as ANTHROPIC_BASE_URL.
-    env: ANTHROPIC_BASE_URL
+    description: The port of the model server on the host.
   model:
     default: qwen/qwen3-coder-30b
     pattern: '^[A-Za-z0-9._:/@-]+$'
     description: >-
-      The id under which the server serves the model, as its /v1/models lists it, exported as ANTHROPIC_MODEL.
-    env: ANTHROPIC_MODEL
+      The id under which the server serves the model, as its /v1/models lists it. It takes the place of all of
+      Anthropic's models but the small one, subagents' included.
   haiku:
     default: qwen/qwen3-coder-30b
     pattern: '^[A-Za-z0-9._:/@-]+$'
-    description: >-
-      The model for Claude Code's small, fast requests, such as session titles, exported as
-      ANTHROPIC_DEFAULT_HAIKU_MODEL. Point it at the server too, so that those requests work offline as well.
-    env: ANTHROPIC_DEFAULT_HAIKU_MODEL
-  token:
-    default: lmstudio
-    pattern: '^[A-Za-z0-9._-]+$'
-    description: >-
-      The token exported as ANTHROPIC_AUTH_TOKEN. The server needs no key and ignores it, so any value works.
-    env: ANTHROPIC_AUTH_TOKEN
+    description: The model for Claude Code's small, fast requests, such as session titles.
   context:
     default: "65536"
     pattern: '^[0-9]+$'
+    description: The context, in tokens, that the server loads the model with.
+  output:
+    default: "8192"
+    pattern: '^[0-9]+$'
     description: >-
-      The context the server loaded the model with, in tokens, exported as CLAUDE_CODE_MAX_CONTEXT_TOKENS. Claude Code
-      doesn't know the model's id and otherwise assumes a window of 1M tokens, so it wouldn't compact the conversation
-      before the server rejects a request that exceeds the context.
-    env: CLAUDE_CODE_MAX_CONTEXT_TOKENS
-  attribution:
-    default: "0"
-    pattern: '^[01]$'
-    description: >-
-      Exported as CLAUDE_CODE_ATTRIBUTION_HEADER: 0 keeps Claude Code from sending its attribution header to the
-      local server.
-    env: CLAUDE_CODE_ATTRIBUTION_HEADER
+      The most tokens a reply may have. Claude Code keeps room for a reply in the context, so the default of 32000
+      would have it compact at half of 64k.
 
 capabilities:
   - type: com.docker.sandbox/network-policy@1
@@ -62,23 +44,38 @@ capabilities:
           # sandbox reaches both.
           - localhost:${{ kit.args.port }}
 
-  # The args above land in the container's environment, so every start of Claude Code sees them, in the terminal UI
-  # with sbx run as well as in Air's claude-agent-acp, which sbx exec starts.
   - type: com.docker.sandbox/lifecycle@1
     config:
-      startup:
-        # The claude kit seeds ~/.claude/settings.json with an apiKeyHelper that prints "proxy-managed", which takes
-        # precedence over ANTHROPIC_AUTH_TOKEN, so the token this kit exports would never be sent. The hook removes the
-        # helper at every start, as the image's settings may come back, so that the environment rules. jq writes to a
-        # new file, which is copied over the settings rather than moved, to keep the file's mode, so a failed jq
-        # leaves the settings as they were, as the base kit's hook does. The server ignores the token either way, and
-        # the proxy still adds the real key to the requests to api.anthropic.com, so Anthropic's models keep working
-        # in the same sandbox. Vibe's image has no Claude Code, and the hook does nothing there.
-        - command: |
-            set -e
-            settings="$HOME/.claude/settings.json"
-            if [ -x "$HOME/.local/bin/claude" ] && [ -s "$settings" ]; then
-              jq 'del(.apiKeyHelper)' "$settings" > "$settings.new"
-              cat "$settings.new" > "$settings"
-              rm "$settings.new"
-            fi
+      files:
+        # claude-local starts claude, and claude-local-acp Air's claude-agent-acp, whose adapter starts claude with the
+        # environment it got, both with the environment that points Claude Code at the server, so that only the
+        # sessions started with them use the local model. Claude Code doesn't know the model's id and would assume a
+        # window of 1M tokens, so it is told the context, or it would never compact before the server rejects a
+        # request. ANTHROPIC_MODEL and the ids of the aliases cover /model and the models that skills and subagents
+        # name. The apiKeyHelper of the claude kit stays: the server ignores the key, and the proxy still adds the
+        # real one to the requests to api.anthropic.com.
+        - path: /home/agent/.local/share/claude-local/env
+          mode: "0644"
+          content: |
+            export ANTHROPIC_BASE_URL=http://host.docker.internal:${{ kit.args.port }}
+            export ANTHROPIC_MODEL=${{ kit.args.model }}
+            export ANTHROPIC_DEFAULT_FABLE_MODEL=${{ kit.args.model }}
+            export ANTHROPIC_DEFAULT_OPUS_MODEL=${{ kit.args.model }}
+            export ANTHROPIC_DEFAULT_SONNET_MODEL=${{ kit.args.model }}
+            export ANTHROPIC_DEFAULT_HAIKU_MODEL=${{ kit.args.haiku }}
+            export CLAUDE_CODE_SUBAGENT_MODEL=${{ kit.args.model }}
+            export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${{ kit.args.context }}
+            export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${{ kit.args.output }}
+            export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+        - path: /home/agent/.local/bin/claude-local
+          mode: "0755"
+          content: |
+            #!/bin/sh
+            . /home/agent/.local/share/claude-local/env
+            exec /home/agent/.local/bin/claude "$@"
+        - path: /home/agent/.local/bin/claude-local-acp
+          mode: "0755"
+          content: |
+            #!/bin/sh
+            . /home/agent/.local/share/claude-local/env
+            exec claude-agent-acp "$@"
