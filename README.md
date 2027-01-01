@@ -264,7 +264,7 @@ the shared ones, made with [bin/sync-shared-files.sh](bin/sync-shared-files.sh):
   [init-database.sql](test/mssql/init-database.sql). Every repository that uses the shared files gets all of them,
   also one that uses only one of the databases or neither, so that the list of shared files is the same everywhere,
   and a repository can start using a database without a change here. Shared, they pin the images of the databases in
-  one place, which the [Java kit's cache](#the-cache-of-the-test-databases-images) lists too.
+  one place, which the [Java kit's cache](#the-cache-of-the-test-databases-images) takes them from.
 
 Change the shared files here. Once the change is on `main`, the workflow
 [Sync the shared files](.github/workflows/sync-shared-files.yml) brings it into the other repositories, with
@@ -728,14 +728,19 @@ a few sessions. To have it done in one, keep a session open until the log says `
 images the hook then saves at the next start.
 
 The images are those that [bin/start-postgres.sh](bin/start-postgres.sh) and [bin/start-mssql.sh](bin/start-mssql.sh)
-pin, by tag and digest, listed in the hook in [java.yaml](docker-sbx/java/java.yaml). The scripts are
-[shared files](#shared-conventions-and-skills) of this repository, so a digest is changed here, in the scripts and the
-kit's list together, in a single pull request, and the sync brings the scripts into the repositories. The workflow
-[Check the test databases' images](.github/workflows/check-test-images.yml) fails, with
-[bin/check-test-images.sh](bin/check-test-images.sh), when a script pins an image that the list doesn't have, or the
-list has an image that no script pins. The hook removes the images of digests no longer listed from the cache. It
-saves an image by its tag, and moves the tag to the pinned image for that, as an image saved by its digest alone comes
-back without a name, and the scripts would pull it again.
+pin, by tag and digest, the only place they are pinned. Each prints its image when run with the argument `image`, as
+in `bin/start-mssql.sh image`, without starting anything. The hook fetches both scripts from `main` of this repository,
+like the kit itself, through GitHub's API, and runs them with `image`, as the user `nobody`. It doesn't use the
+scripts of the sandbox's workspace, which may hold several repositories and worktrees, on branches that pin other
+images, and which the agent can change, while the hook runs as root. The scripts are
+[shared files](#shared-conventions-and-skills) of this repository, so a new digest takes a single pull request here:
+once it is on `main`, the cache follows it at the next start, and the sync brings the scripts into the repositories. A
+new database script goes into the hook's list of scripts in [java.yaml](docker-sbx/java/java.yaml).
+
+The hook keeps the images it got from the scripts in the cache, in the file `images`, and removes the archives of
+images no longer pinned from it. When fetching the scripts fails, such as offline, it takes the images kept in that
+file, and removes nothing. It saves an image by its tag, and moves the tag to the pinned image for that, as an image
+saved by its digest alone comes back without a name, and the scripts would pull it again.
 
 The volume is kept when the sandbox is removed. List the volumes of a sandbox, also after it is removed, and remove one
 with:

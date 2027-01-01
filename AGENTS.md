@@ -15,9 +15,9 @@ in the agent's user-level instructions or memory.
   its copies are the same (see [Shared conventions and skills](README.md#shared-conventions-and-skills)). Once a change
   to them is on `main`, the workflow Sync the shared files opens a pull request with the new copies in each of the other
   repositories. Tell the user that these need to be approved.
-- Change a digest of an image in `bin/start-*.sh` and in the list of images in
-  [docker-sbx/java/java.yaml](docker-sbx/java/java.yaml) together: [bin/check-test-images.sh](bin/check-test-images.sh)
-  fails in CI when they differ.
+- The images of the test databases are pinned only in `bin/start-*.sh`, whose argument `image` prints the image. The
+  Java kit's cache of the images runs them from `main` to know which images to keep, and a new database script goes into
+  its list of scripts in [docker-sbx/java/java.yaml](docker-sbx/java/java.yaml).
 - Keep what only one repository needs out of the shared part and the skills, or let a skill skip it where the
   repository doesn't have it, as `/fix` does.
 - The actions in [.github/actions](.github/actions) are used from `main` by the workflows of the other repositories, so
