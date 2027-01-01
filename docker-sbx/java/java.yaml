@@ -26,9 +26,9 @@ capabilities:
           - files.pythonhosted.org:443
           # Mermaid, which the pages of backend's documentation load, like its bin/render-diagram.sh does.
           - unpkg.com:443
-          # The images of the test databases, which the repositories' bin/start-postgres.sh pulls from Docker Hub and
-          # their bin/start-mssql.sh from Microsoft's registry, to run them in the sandbox's Docker. Microsoft's
-          # registry hands out the layers from a host in the client's region.
+          # The images of the test databases, which bin/start-postgres.sh pulls from Docker Hub and bin/start-mssql.sh
+          # from Microsoft's registry, to run them in the sandbox's Docker. Microsoft's registry hands out the layers
+          # from a host in the client's region.
           - registry-1.docker.io:443
           - auth.docker.io:443
           - production.cloudfront.docker.com:443
@@ -55,22 +55,51 @@ capabilities:
         # /var/log/test-images.step, which is removed when it is done, so that the next start can log where the last one
         # was stopped, also when it was killed without a chance to log it itself.
         #
-        # The images are those that the repositories' bin/start-postgres.sh and bin/start-mssql.sh pin, by tag and
-        # digest, one to a line: the CI of each repository checks that its scripts pin images of this list. Archives of
-        # images no longer listed are removed from the cache. An image is saved by its tag, as one saved by its digest
-        # alone comes back from docker load without a name, and the scripts would pull it again. The tag is moved to
-        # the pinned image for that.
+        # The images are those that the scripts listed in scripts pin, by tag and digest, which are the only place they
+        # are pinned. The hook fetches the scripts from main of agents, like this kit, through GitHub's API, and runs
+        # each with the argument image, which prints its image, as nobody, with a timeout. Scripts from the sandbox's
+        # workspace aren't used: it may hold several repositories and worktrees, on branches that pin other images, and
+        # the agent can change them, while the hook runs as root. A new database script goes into that list.
+        #
+        # The images of a fetch that succeeded for every script are kept in the cache, as the file images, and archives
+        # of images no longer pinned are removed from it. When a fetch fails, such as offline, the hook takes the images
+        # kept there, and removes nothing. An image is saved by its tag, as one saved by its digest alone comes back
+        # from docker load without a name, and the scripts would pull it again. The tag is moved to the pinned image for
+        # that.
         - command: |
-            images='
-            postgres:18.4@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
-            mcr.microsoft.com/mssql/azure-sql-db-server:latest@sha256:a3591ad6a6b0e47e768de141cd211c0bef2bf0b739cec0ff21b777894d6b411a
-            '
+            scripts='start-postgres.sh start-mssql.sh'
+            source=https://api.github.com/repos/the-backend-project/agents/contents/bin
             cache=/var/cache/test-images
             marker=/var/log/test-images.step
             exec >> /var/log/test-images.log 2>&1
             echo "$(date -u +%FT%TZ) starting"
             if [ -f "$marker" ]; then echo "the last start was stopped while $(cat "$marker")"; fi
             step() { echo "$1"; echo "$1" > "$marker"; }
+            step "fetching the scripts from main of agents"
+            work=$(mktemp -d)
+            chmod 755 "$work"
+            images=
+            fetched=true
+            for script in $scripts; do
+              image=
+              if curl -fsS --retry 3 -H 'Accept: application/vnd.github.raw+json' -o "$work/$script" \
+                "$source/$script?ref=main"; then
+                chmod 644 "$work/$script"
+                image=$(timeout 30 setpriv --reuid=65534 --regid=65534 --clear-groups sh "$work/$script" image)
+              fi
+              case "$image" in
+                *[[:space:]]* | '') echo "no image from $script"; fetched=false ;;
+                *@sha256:*) images="$images $image" ;;
+                *) echo "$script gave $image, which isn't pinned by digest"; fetched=false ;;
+              esac
+            done
+            rm -rf "$work"
+            if $fetched; then
+              echo "$images" > "$cache/images.part" && mv "$cache/images.part" "$cache/images"
+            else
+              images=$(cat "$cache/images" 2> /dev/null)
+              echo "taking the images kept in the cache, and removing nothing:${images:- none}"
+            fi
             step "waiting for Docker"
             tries=0
             until docker info > /dev/null 2>&1; do
@@ -78,15 +107,17 @@ capabilities:
               if [ "$tries" -gt 60 ]; then echo "Docker doesn't answer"; rm -f "$marker"; exit 1; fi
               sleep 2
             done
-            keep=
-            for image in $images; do keep="$keep ${image#*@sha256:}.tar"; done
-            for archive in "$cache"/*; do
-              [ -e "$archive" ] || continue
-              case " $keep " in
-                *" ${archive##*/} "*) ;;
-                *) echo "removing $archive"; rm -rf "$archive" ;;
-              esac
-            done
+            if $fetched; then
+              keep=images
+              for image in $images; do keep="$keep ${image#*@sha256:}.tar"; done
+              for archive in "$cache"/*; do
+                [ -e "$archive" ] || continue
+                case " $keep " in
+                  *" ${archive##*/} "*) ;;
+                  *) echo "removing $archive"; rm -rf "$archive" ;;
+                esac
+              done
+            fi
             for image in $images; do
               tag=${image%@*}
               archive=$cache/${image#*@sha256:}.tar

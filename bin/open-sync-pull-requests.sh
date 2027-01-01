@@ -19,7 +19,17 @@ BRANCH=sync-shared-files
 # A Conventional Commit of a type that doesn't release an app (see bin/release-app.py), as the copies change nothing it runs
 TITLE='chore: Sync the shared files from the-backend-project/agents'
 # The paths of agents whose changes the copies follow: the same as the paths of the workflow Sync the shared files.
-SHARED_PATHS=(.agents/skills AGENTS.md bin/sync-shared-files.sh)
+SHARED_PATHS=(
+  .agents/skills
+  AGENTS.md
+  bin/sync-shared-files.sh
+  bin/start-postgres.sh
+  bin/start-mssql.sh
+  test/database.sh
+  test/postgres/init.sql
+  test/mssql/init-server.sql
+  test/mssql/init-database.sql
+)
 
 source_dir=$(cd "$(dirname "$0")/.." && pwd)
 work_dir=$(mktemp -d)
@@ -59,10 +69,11 @@ description() {
   local commits
   commits=$(commits_since_copies "$1")
   cat <<EOF
-Copies the shared files, the skills in \`.agents/skills\` and the shared conventions in \`AGENTS.md\`, from \`main\` of
-$ORG/agents ($ORG/agents@$(git -C "$source_dir" rev-parse --short HEAD)), with its \`bin/sync-shared-files.sh\`. The
-workflow [Sync the shared files](https://github.com/$ORG/agents/blob/main/.github/workflows/sync-shared-files.yml) opens
-and updates this pull request when the shared files change there. Change them there, not here.
+Copies the shared files, the skills in \`.agents/skills\`, the scripts and SQL that start the test databases and set
+them up, and the shared conventions in \`AGENTS.md\`, from \`main\` of $ORG/agents
+($ORG/agents@$(git -C "$source_dir" rev-parse --short HEAD)), with its \`bin/sync-shared-files.sh\`. The workflow
+[Sync the shared files](https://github.com/$ORG/agents/blob/main/.github/workflows/sync-shared-files.yml) opens and
+updates this pull request when the shared files change there. Change them there, not here.
 
 The commits of agents that changed the shared files since the copies on \`main\`:
 
