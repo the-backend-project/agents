@@ -11,8 +11,8 @@
 #   updated. The required checks of main-require-status-checks-to-pass are left empty there.
 # - required-checks.json: the checks each repository requires, put into main-require-status-checks-to-pass. A
 #   repository that isn't listed there isn't set up.
-# - labels.json: the labels every repository has, such as breaking, which the skill /fix puts on a pull request and the
-#   workflow release.yml reads. Labels of the repository that aren't in the standard are left as they are.
+# - labels.json: the labels every repository has, none at present, as the releases read whether a change is breaking
+#   from its commit. Labels of the repository that aren't in the standard are left as they are.
 #
 # Setting up needs admin rights on the repository. Checking the rulesets and labels needs only read access, but GitHub
 # shows the pull request settings only to a token that can push to the repository, so --rulesets-only leaves them out,

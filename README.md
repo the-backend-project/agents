@@ -46,7 +46,7 @@ when the case arises: working from a fork ([fork.md](.agents/skills/fix/fork.md)
 ([stale-skill.md](.agents/skills/fix/stale-skill.md)), the main checkout and where worktrees belong
 ([worktree.md](.agents/skills/fix/worktree.md)), an issue of another repository
 ([other-repository.md](.agents/skills/fix/other-repository.md)), earlier work on the issue
-([continue.md](.agents/skills/fix/continue.md)), the label `breaking` ([breaking.md](.agents/skills/fix/breaking.md))
+([continue.md](.agents/skills/fix/continue.md)), a breaking change ([breaking.md](.agents/skills/fix/breaking.md))
 and issues labelled `dependencies` ([dependencies.md](.agents/skills/fix/dependencies.md)). Keep a new rare case out of
 `SKILL.md` too, in a file of its own that a step points to.
 
@@ -83,9 +83,10 @@ differs from `main` without being behind it. The agent then:
    where it has some, asking you first if it can't keep to them, and updates the documentation to match.
 5. Merges or rebases what has landed on main, pushes the branch and opens a pull request that closes the issue. In a
    repository that publishes a library, it decides whether the change is breaking, that is whether a repository that
-   uses the library has to change to take it. If it is, it labels the pull request `breaking` and adds a section
-   `## How to adapt` to its description, which the [release](#releasing) relies on. A reviewer can still change the
-   label before merging.
+   uses the library has to change to take it. If it is, it puts `!` in the title and adds a section `## How to adapt`
+   to the description, which the [release](#releasing) relies on. It lays the description out for the release notes
+   (see [The description of a change](#the-description-of-a-change)). A reviewer can still change the title and the
+   description before merging, but not after.
 
 The agent tells you the worktree's path when it presents its plan and again with the pull request, so you can open
 it in your editor; `git worktree list` lists them all. The worktree stays in place for review changes. Remove it once
@@ -111,7 +112,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version to release, such as 0.7.0, or empty for the one the pull requests call for
+        description: The version to release, such as 0.7.0, or empty for the one the commits call for
         default: ''
       dry-run:
         description: Only show what would be released
@@ -139,22 +140,22 @@ jobs:
 The workflow runs [bin/release.py](bin/release.py), which you can also run yourself with `--dry-run` to see what a
 release would do. It:
 
-1. Stops, releasing nothing, if no pull request was merged into `main` since the last release, the highest version
-   among the releases. Pull requests of the [sync of the shared files](#shared-conventions-and-skills) don't count. So
-   a scheduled run makes a release only when there is something to release.
+1. Reads the commits from the last release, the highest version among the releases, to the last commit of `main`,
+   from a clone of the repository: their titles, their bodies, which are the descriptions of their pull requests (see
+   [The description of a change](#the-description-of-a-change)), and the paths they change. It stops, releasing
+   nothing, if there is none. Commits of the [sync of the shared files](#shared-conventions-and-skills) don't count,
+   told apart by their title. So a scheduled run makes a release only when there is something to release.
 2. Checks that the required checks of the pull request that made the last commit of `main` passed, and that no run on
    that commit failed, waiting for those still going.
-3. Chooses the version from the label `breaking`, which [`/fix`](#the-fix-skill) or a reviewer puts on a pull request
-   that a repository using the library has to adapt to. Below 1.0.0 that is the next minor version if one of the pull
-   requests since the last release has the label, and the next patch version otherwise. From 1.0.0 it is the next major
-   or the next minor version, and with no release yet `0.1.0`. The input `version` overrides it. It stops if the
-   repository has no label `breaking`, which [bin/set-up-repository.sh](#repository-settings-and-rulesets) creates, as
-   without it every release would be a patch. It warns of the pull requests that change a `pom.xml` without the label,
-   since removing a version that a parent manages, for example, can break the build of a repository that uses the
-   library.
-4. Creates the release on that commit, with the notes GitHub generates from the last release. The repository's
-   `.github/release.yml`, which `bin/sync-shared-files.sh` adds to a repository with `maven-deploy.yml`, lists the
-   breaking pull requests first.
+3. Chooses the version from the commits: below 1.0.0 the next minor version if one of the commits since the last
+   release marks a breaking change, with `!` after the type or scope of its title, as in `feat(api)!:`, or a footer
+   `BREAKING CHANGE:`, and the next patch version otherwise. From 1.0.0 it is the next major or the next minor version,
+   and with no release yet `0.1.0`. The input `version` overrides it. It warns of the commits that change a `pom.xml`
+   without being marked breaking, since removing a version that a parent manages, for example, can break the build of
+   a repository that uses the library.
+4. Writes the notes from the commits, the breaking changes first, each with its title, its text and its section
+   `## How to adapt`, then the other changes, and creates an annotated tag on that commit with them, and the release
+   of the tag with the same notes.
 5. Waits for the repository's own `maven-deploy.yml`, which the release starts, to publish the package. It stops there
    if publishing fails.
 6. Opens a pull request in each repository of the organization whose poms use what the release publishes, as parent,
@@ -164,11 +165,11 @@ release would do. It:
    removes the lines of the library at the old version, runs
    `mvn verify -DskipTests -Daether.artifactResolver.postProcessor.trustedChecksums.record=true`, which records what
    Maven resolves now, including the versions that a new parent manages, and sorts the file with `LC_ALL=C sort`. The
-   description says what the repository uses, and for a release with breaking pull requests quotes their sections
-   `## How to adapt`, and names the pull requests that change poms without the label. Where the repository has to change
-   its code, Maven fails, which the description shows, and so do the pull request's checks: adapt the code on the
-   branch, record the checksums again, and push. Otherwise the pull request can be merged as it is. It isn't added to
-   the board.
+   description says what the repository uses, and for a release with breaking changes quotes their sections
+   `## How to adapt`, and names the commits that change poms without being marked breaking. Where the repository has to
+   change its code, Maven fails, which the description shows, and so do the pull request's checks: adapt the code on
+   the branch, record the checksums again, and push. Otherwise the pull request can be merged as it is. It isn't added
+   to the board.
 
    Where the pull request of an earlier release is still open, the release updates it instead: it merges `main` into
    its branch, raises it to the new version, records again, pushes without force, retitles the pull request and says in
@@ -178,15 +179,14 @@ release would do. It:
    [Deploying the applications](https://the-backend-project.github.io/backend/deployment/).
 
 A release created with the job's own token wouldn't start `maven-deploy.yml`, and that token can't push to the other
-repositories, nor open pull requests there whose checks start. So the release and the pull requests are made with a
-token of the [GitHub App of the sync](#the-github-app-of-the-sync), which needs the permissions Contents, Pull requests
-and Issues for it, Issues to close the issues of earlier releases. Maven reads the packages in GitHub Packages with the
-job's own token, as a token of a GitHub App can't read a Maven package there, so the calling workflow grants
+repositories, nor open pull requests there whose checks start. So the tag, the release and the pull requests are made
+with a token of the [GitHub App of the sync](#the-github-app-of-the-sync), which needs the permissions Contents, Pull
+requests and Issues for it, Issues to close the issues of earlier releases. Maven reads the packages in GitHub Packages
+with the job's own token, as a token of a GitHub App can't read a Maven package there, so the calling workflow grants
 `packages: read`: without it the workflow doesn't start. The calling repository needs the App's client id as the
 variable `SYNC_APP_CLIENT_ID` and its private key as the secret `SYNC_APP_PRIVATE_KEY`, best set once for the
-organization. One release of a repository runs at a time.
-An owner of the organization sets them, with a private key generated for the purpose in the App's settings, and the
-repositories that release named:
+organization. One release of a repository runs at a time. An owner of the organization sets them, with a private key
+generated for the purpose in the App's settings, and the repositories that release named:
 
 ```shell
 repos=backend,transport-kafka,deploy-azure
@@ -194,19 +194,43 @@ gh variable set SYNC_APP_CLIENT_ID --org the-backend-project --visibility select
 gh secret set SYNC_APP_PRIVATE_KEY --org the-backend-project --visibility selected --repos "$repos" < <private-key.pem>
 ```
 
+### The description of a change
+
+The pull requests are squash-merged with their titles as the commits' titles and their descriptions as the commits'
+bodies (see [Repository settings and rulesets](#repository-settings-and-rulesets)), so a commit on `main` says what the
+change does, whether it is breaking and how to adapt to it. A release takes its version and its notes from the Git
+history alone, as [bin/releasing.py](bin/releasing.py), which `bin/release.py` and `bin/release-app.py` share, reads it.
+The shared part of [AGENTS.md](AGENTS.md) and [`/fix`](#the-fix-skill) lay a description out in this order:
+
+1. What changed and why, for someone who uses the library or the app, with no heading: the text of the notes.
+2. `## How to adapt`, for a breaking change: what a repository that uses it has to change.
+3. What only a reviewer needs, such as which documentation was updated, under `## Review`.
+4. `Closes #N` and the other trailers, such as the `Co-authored-by` that GitHub adds.
+
+The notes of a release list the breaking changes first, each with its title, the text before its first heading and its
+section `## How to adapt`, then the other changes, each with its title and text. They leave out every other section,
+the trailers and the commits of the sync of the shared files. Make the description final before turning on
+auto-merge, as the commit may get the description of that moment. A commit on `main` can't be changed, so a breaking
+change merged without `!` is released with the version it calls for given by hand.
+
+The commits merged before the descriptions became their bodies have none, so the notes give only their titles, and
+the `!` of their titles marks the breaking ones. The first release after the switch takes its version from the titles,
+or from the version given by hand, as `/release` asks.
+
 ### The `/release` skill
 
 The skill [`/release`](.agents/skills/release) starts the workflow of the repository it runs in: run `/release V`, or
-`/release` to take the version the pull requests call for. It needs write access to the repository. The agent then:
+`/release` to take the version the commits call for. It needs write access to the repository. The agent then:
 
 1. Checks that the repository has the workflow, and that the pull requests or issues you named are merged.
 2. Starts a dry run, which creates nothing, and waits for it.
-3. Reads the pull requests of the dry run that aren't labelled `breaking`, and judges by the definition `/fix` uses
-   whether they are, since the label alone decides the version.
-4. Shows you the version, the commit, the breaking pull requests, those that look breaking without the label, the
-   notes and the pull requests it would open, and waits for you to confirm, or to label pull requests and start over
-   with a new dry run. A published version can't be replaced, which is why it waits for you here. Then it starts the
-   workflow with that version, and waits for the release and the package.
+3. Reads the commits of the dry run that aren't marked breaking, and judges by the definition `/fix` uses whether they
+   are, since the commits alone decide the version.
+4. Shows you the version, the commit, the breaking changes, the commits that look breaking without being marked so, the
+   notes and the pull requests it would open, and waits for you to confirm, or to give another version and start over
+   with a new dry run, as a commit on `main` can't be changed to mark it breaking. A published version can't be
+   replaced, which is why it waits for you here. Then it starts the workflow with that version, and waits for the
+   release and the package.
 5. Reports the release, the package and the pull requests, or why the run failed.
 
 Like `/fix`, it first checks whether `main` has changes to the skill that the worktree it runs in doesn't have, as in a
@@ -959,10 +983,12 @@ jobs:
 It runs [bin/release-app.py](bin/release-app.py), which you can also run yourself with `--dry-run`, as in
 `bin/release-app.py --dry-run kibitzer <sha>`. It releases nothing if the commit is no longer the head of `main`, as the
 run of the head releases both once its build passes, so two pull requests merged one after the other are released in
-order, and an older commit never after a newer one. Otherwise it reads the titles of the commits since the last
-release, the highest version among the releases, and creates a release on the commit, with the notes GitHub generates,
-if one of them releases. The release starts the repository's own workflow on releases, which builds the images of the
-release and deploys them, with [deploy-azure.yml](#deploying-to-azure) once the images are published:
+order, and an older commit never after a newer one. Otherwise it reads the commits since the last release, the highest
+version among the releases, and, if one of them releases, creates an annotated tag on the commit and the release of the
+tag, with notes written from the commits, as for a library (see
+[The description of a change](#the-description-of-a-change)). The release starts the repository's own workflow on
+releases, which builds the images of the release and deploys them, with [deploy-azure.yml](#deploying-to-azure) once the
+images are published:
 
 ```yaml
 on:
@@ -1010,7 +1036,8 @@ Every repository of the organization that isn't archived has the same pull reque
 kept in [repositories](repositories):
 
 - [settings.json](repositories/settings.json): only squash merging, with the pull request's title as the commit's title
-  and a blank body, and auto-merge, deleting head branches and updating branches turned on.
+  and its description as the commit's body, which the [release](#the-description-of-a-change) takes its notes from, and
+  auto-merge, deleting head branches and updating branches turned on.
 - [rulesets](repositories/rulesets), for `main`: a pull request with one approval, whose approval a new push dismisses,
   and only squash merging; the required status checks; and no deletion or force push.
 - [required-checks.json](repositories/required-checks.json): the checks each repository requires, the only part that
@@ -1018,9 +1045,9 @@ kept in [repositories](repositories):
   a job of a reusable workflow. A job of a matrix reports one check per combination, such as `build (mssql)`, and when
   it is skipped a single `build` instead, so a matrix job can only be required through a job that needs it. A skipped
   job, such as one that only runs when its files changed, counts as passed.
-- [labels.json](repositories/labels.json): the labels the workflows rely on, such as `breaking`, which
-  [`/fix`](#the-fix-skill) puts on a pull request that a repository using the library has to adapt to, and the
-  [release](#releasing) chooses its version by. Other labels of a repository are left as they are.
+- [labels.json](repositories/labels.json): the labels the workflows rely on, none at present: the
+  [release](#the-description-of-a-change) reads whether a change is breaking from its commit, no longer from a label
+  `breaking`. Other labels of a repository are left as they are, so an owner deletes that label by hand.
 
 An owner of the organization sets a repository up, or brings it back to the standard, with
 [bin/set-up-repository.sh](bin/set-up-repository.sh), which needs the repository in `required-checks.json`:

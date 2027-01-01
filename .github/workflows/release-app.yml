@@ -23,12 +23,13 @@
 #
 # The titles are Conventional Commits, as the pull requests are squash-merged with their titles as the commits' titles,
 # which check-pr-title.yml checks. feat, fix, perf and revert release, and a breaking change, feat or other raise the
-# major, minor or patch version; other types, and titles without a type, don't release. bin/release-app.py does it, and
-# describes it.
+# major, minor or patch version; other types, and titles without a type, don't release. The notes of the release are
+# written from the commits, whose bodies are the descriptions of the pull requests, into an annotated tag and the
+# release. bin/release-app.py does it, and describes it.
 #
-# The release is created with a token of the organization's GitHub App, whose client id is in the variable
-# SYNC_APP_CLIENT_ID and whose private key is in the secret SYNC_APP_PRIVATE_KEY, as a release created with the job's
-# token wouldn't start the repository's workflow on releases, which builds the images and deploys them.
+# The tag is pushed and the release created with a token of the organization's GitHub App, whose client id is in the
+# variable SYNC_APP_CLIENT_ID and whose private key is in the secret SYNC_APP_PRIVATE_KEY, as a release created with the
+# job's token wouldn't start the repository's workflow on releases, which builds the images and deploys them.
 name: Release an app
 
 on:
@@ -89,8 +90,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WRITE_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
           SHA: ${{ inputs.sha }}
           DRY_RUN_OPTION: ${{ inputs.dry-run && '--dry-run' || '' }}
         run: |
+          # git clones and pushes the tag with gh as credential helper, which bin/release-app.py gives the App's token,
+          # and the App's bot account is the tag's tagger
+          gh auth setup-git
+          user_id=$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)
+          git config --global user.name "$APP_SLUG[bot]"
+          git config --global user.email "$user_id+$APP_SLUG[bot]@users.noreply.github.com"
           # shellcheck disable=SC2086 # Empty or one option
           python3 -I agents/bin/release-app.py $DRY_RUN_OPTION "${GITHUB_REPOSITORY#*/}" "$SHA"
