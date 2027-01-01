@@ -1,0 +1,87 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: A local model for Claude Code
+description: >-
+  Adds the commands claude-local and claude-local-acp, which start Claude Code, and Air's claude-agent-acp, with a
+  model served on the host by an Anthropic-compatible server, such as LM Studio or llama-server, so that they work
+  without a network connection. claude itself keeps using Anthropic's models.
+
+args:
+  port:
+    default: "8080"
+    pattern: '^[0-9]+$'
+    description: The port of the model server on the host.
+  model:
+    default: qwen/qwen3-coder-30b
+    pattern: '^[A-Za-z0-9._:/@-]+$'
+    description: >-
+      The id under which the server serves the model, as its /v1/models lists it. It takes the place of all of
+      Anthropic's models but the small one, subagents' included.
+  haiku:
+    default: ""
+    pattern: '^[A-Za-z0-9._:/@-]*$'
+    description: >-
+      The model for Claude Code's small, fast requests, such as summaries of web pages it fetches. Empty, the default,
+      for the same model as model, so that the server doesn't load a second one.
+  context:
+    default: "65536"
+    pattern: '^[0-9]+$'
+    description: The context, in tokens, that the server loads the model with.
+  output:
+    default: "8192"
+    pattern: '^[0-9]+$'
+    description: >-
+      The most tokens a reply may have, tool calls included. Claude Code keeps room for a reply in the context, so the
+      default of 32000 would have it compact at half of 64k.
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # The model server listens on the host's localhost, which the proxy takes connections to host.docker.internal
+          # to. Only its port is allowed, not every port of localhost, which would open IntelliJ's private MCP server
+          # too (see the README on Air). Anthropic's hosts stay allowed, as the rules of the kits add up, so the same
+          # sandbox reaches both.
+          - localhost:${{ kit.args.port }}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      files:
+        # claude-local starts claude, and claude-local-acp Air's claude-agent-acp, whose adapter starts claude with the
+        # environment it got, both with the environment that points Claude Code at the server, so that only the
+        # sessions started with them use the local model. Claude Code doesn't know the model's id and would assume a
+        # window of 1M tokens, so it is told the context, or it would never compact before the server rejects a
+        # request. ANTHROPIC_MODEL and the ids of the aliases cover /model and the models that skills and subagents
+        # name. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, the check for updates and the request for
+        # the session's title, which would push the session's prompt out of LM Studio's cache. The apiKeyHelper of the
+        # claude kit stays: the server ignores the key, and the proxy still adds the real one to the requests to
+        # api.anthropic.com.
+        - path: /home/agent/.local/share/claude-local/env
+          mode: "0644"
+          content: |
+            export ANTHROPIC_BASE_URL=http://host.docker.internal:${{ kit.args.port }}
+            export ANTHROPIC_MODEL=${{ kit.args.model }}
+            export ANTHROPIC_DEFAULT_FABLE_MODEL=${{ kit.args.model }}
+            export ANTHROPIC_DEFAULT_OPUS_MODEL=${{ kit.args.model }}
+            export ANTHROPIC_DEFAULT_SONNET_MODEL=${{ kit.args.model }}
+            haiku=${{ kit.args.haiku }}
+            export ANTHROPIC_DEFAULT_HAIKU_MODEL=${haiku:-${{ kit.args.model }}}
+            export CLAUDE_CODE_SUBAGENT_MODEL=${{ kit.args.model }}
+            export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${{ kit.args.context }}
+            export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${{ kit.args.output }}
+            export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+            export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+        - path: /home/agent/.local/bin/claude-local
+          mode: "0755"
+          content: |
+            #!/bin/sh
+            . /home/agent/.local/share/claude-local/env
+            exec /home/agent/.local/bin/claude "$@"
+        - path: /home/agent/.local/bin/claude-local-acp
+          mode: "0755"
+          content: |
+            #!/bin/sh
+            . /home/agent/.local/share/claude-local/env
+            exec claude-agent-acp "$@"
