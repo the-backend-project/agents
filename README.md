@@ -1333,7 +1333,7 @@ sbx exec -it -w <worktree> backend-claude /home/agent/.local/bin/claude-local
 ```
 
 In Air, add an entry for it next to Claude's in `agent_servers` in `~/.jetbrains/acp.json`, the same but for the name
-and the command, and choose it for a session that works offline:
+and the command, and choose it for a session that works offline. Like Claude's, it needs the kit `sbx/claude-acp`:
 
 ```json
     "Claude (sandbox, local model)": {
@@ -1349,18 +1349,20 @@ Both commands set the environment that points Claude Code at the server: `ANTHRO
 `http://host.docker.internal:8080`; `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`,
 `ANTHROPIC_DEFAULT_FABLE_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL` at `qwen/qwen3-coder-30b`, so that `/model` and the
 models that skills and subagents name go to the server too; `ANTHROPIC_DEFAULT_HAIKU_MODEL` at the same model, so that
-Claude Code's small, fast requests work offline as well; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at
+Claude Code's small, fast requests work offline as well, without the server loading a second model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at
 `65536`; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` at `8192`; `CLAUDE_CODE_ATTRIBUTION_HEADER=0`; and
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The model ids are the ones
-the server lists in its `/v1/models`: pass others with `--kit-arg model=<id>` and `--kit-arg haiku=<id>`, and another
+the server lists in its `/v1/models`: pass another with `--kit-arg model=<id>`, which the small requests follow unless
+you give them one of their own with `--kit-arg haiku=<id>`, and another
 port with `--kit-arg claude-local-model.port=<port>`: `sbx create` gives an arg without the kit's name to every kit
 that declares it, and [intellij-mcp](docker-sbx/intellij-mcp) has a `port` too.
 
 Claude Code doesn't know the local model's id and would assume a window of 1M tokens, so it would never compact the
 conversation before the server rejects a request that exceeds its context: pass the context the model is loaded with
 as `--kit-arg context=<tokens>`. It also keeps room in the window for a reply as long as the most it may write, 32000
-tokens by default, which would have it compact at about 32k of 64k; with 8192 it compacts at about 44k. Pass another
-limit with `--kit-arg output=<tokens>`. Claude Code's `apiKeyHelper`, which the `claude` kit sets up, stays: the
+tokens by default, which would have it compact at about 32k of 64k; with 8192 it compacts at about 44k.
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` doesn't move that point. The limit holds for a tool call too, so a file of more than
+about 8k tokens has to be written in parts. Pass another limit with `--kit-arg output=<tokens>`. Claude Code's `apiKeyHelper`, which the `claude` kit sets up, stays: the
 server ignores the key it sends.
 
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off what Claude Code sends besides the session's requests: telemetry,

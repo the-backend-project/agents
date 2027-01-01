@@ -19,9 +19,11 @@ args:
       The id under which the server serves the model, as its /v1/models lists it. It takes the place of all of
       Anthropic's models but the small one, subagents' included.
   haiku:
-    default: qwen/qwen3-coder-30b
-    pattern: '^[A-Za-z0-9._:/@-]+$'
-    description: The model for Claude Code's small, fast requests, such as session titles.
+    default: ""
+    pattern: '^[A-Za-z0-9._:/@-]*$'
+    description: >-
+      The model for Claude Code's small, fast requests, such as summaries of web pages it fetches. Empty, the default,
+      for the same model as model, so that the server doesn't load a second one.
   context:
     default: "65536"
     pattern: '^[0-9]+$'
@@ -30,8 +32,8 @@ args:
     default: "8192"
     pattern: '^[0-9]+$'
     description: >-
-      The most tokens a reply may have. Claude Code keeps room for a reply in the context, so the default of 32000
-      would have it compact at half of 64k.
+      The most tokens a reply may have, tool calls included. Claude Code keeps room for a reply in the context, so the
+      default of 32000 would have it compact at half of 64k.
 
 capabilities:
   - type: com.docker.sandbox/network-policy@1
@@ -64,7 +66,8 @@ capabilities:
             export ANTHROPIC_DEFAULT_FABLE_MODEL=${{ kit.args.model }}
             export ANTHROPIC_DEFAULT_OPUS_MODEL=${{ kit.args.model }}
             export ANTHROPIC_DEFAULT_SONNET_MODEL=${{ kit.args.model }}
-            export ANTHROPIC_DEFAULT_HAIKU_MODEL=${{ kit.args.haiku }}
+            haiku=${{ kit.args.haiku }}
+            export ANTHROPIC_DEFAULT_HAIKU_MODEL=${haiku:-${{ kit.args.model }}}
             export CLAUDE_CODE_SUBAGENT_MODEL=${{ kit.args.model }}
             export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${{ kit.args.context }}
             export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${{ kit.args.output }}
