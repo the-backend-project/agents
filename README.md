@@ -22,6 +22,8 @@ This repository holds what the agents need in every repository of the organizati
 - The [workflow that deploys to Azure](#deploying-to-azure) a Pulumi program of a repository, such as one using
   [deploy-azure](https://github.com/the-backend-project/deploy-azure).
 - The [workflow that releases](#releasing) the library of a repository, on a schedule or by hand.
+- The [workflow that publishes](#publishing-a-release) what a release builds, images and libraries, with the tool of
+  [publish](https://github.com/the-backend-project/publish).
 
 What only one repository needs stays in that repository: how to build and test it in its `AGENTS.md`, its own skills,
 and a kit with its toolchain, such as `backend`'s Java kit, described in
@@ -157,8 +159,8 @@ release would do. It:
 4. Writes the notes from the commits, the breaking changes first, each with its title, its text and its section
    `## How to adapt`, then the other changes, and creates an annotated tag on that commit with them, and the release
    of the tag with the same notes.
-5. Waits for the repository's own `maven-deploy.yml`, which the release starts, to publish the package. It stops there
-   if publishing fails.
+5. Waits for the repository's own `maven-deploy.yml`, which the release starts, to publish the package, with
+   [publish.yml](#publishing-a-release). It stops there if publishing fails.
 6. Opens a pull request in each repository of the organization whose poms use what the release publishes, as parent,
    dependency, plugin or extension, from a branch such as `raise-backend-to-0.7.0`. It raises the version where the
    repository pins it, such as the property `backend.version` and the version of the parent `backend-parent`, and
@@ -938,6 +940,124 @@ Connect itself. The Azure CLI can't get new tokens from that login once its firs
 ([Azure/login#372](https://github.com/Azure/login/issues/372)), so a `pulumi up` that runs longer fails, and leaves
 the stack locked.
 
+## Publishing a release
+
+The reusable workflow [publish.yml](.github/workflows/publish.yml) publishes what a release of a repository builds, from
+the repository's workflow on releases: the images of its apps, to ghcr.io and, where the repository names them, other
+registries such as Azure Container Registry, and its library, to its GitHub Packages and, where it asks for it, Maven
+Central. The tool of [publish](https://github.com/the-backend-project/publish) does the publishing: it tries again the
+push that ghcr.io denies while it sets up a new package, checks the labels, and reports the digests and the
+coordinates in the summary of the run. The workflow runs the tool's image, pinned by its digest in `PUBLISH_IMAGE`,
+with the action [set-up-publish](.github/actions/set-up-publish/action.yml), so it needs neither Maven nor the tool's
+dependencies for it. A release of the tool opens a pull request here that raises the digest, and the repositories take
+the new version once it is merged. What Actions does well stays in the workflow: the logins, one job for each image,
+the permissions and the concurrency.
+
+An app publishes its images from the workflow that its release starts (see
+[Deploying each merged pull request](#deploying-each-merged-pull-request)):
+
+```yaml
+on:
+  release:
+    types: [created]
+
+jobs:
+  images:
+    uses: the-backend-project/agents/.github/workflows/publish.yml@main
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ github.event.release.tag_name }}
+      images: >-
+        [{"image": "kibitzer-api", "dockerfile": "modules/api/Dockerfile",
+          "maven-args": "package -DskipTests -pl :kibitzer-api -am"},
+         {"image": "kibitzer-engine", "dockerfile": "modules/engine/Dockerfile",
+          "maven-args": "package -DskipTests -pl :kibitzer-engine -am"}]
+      servers: github github-deploy-azure
+  deploy:
+    needs: images
+    # ...
+```
+
+Each image of `images` gets a job of its own, so that re-running the failed jobs of a run builds only the images that
+failed. The job checks out the release, sets Maven up with [set-up-maven](#maven-in-ci), for `build` and `servers`,
+sets the version of the poms to the release's with `mvn versions:set`, and runs `mvn` with the image's `maven-args`,
+which build the jars its Dockerfile copies. The modules depending on each other at the release's version have no
+recorded checksums, so this `mvn` allows missing checksums, while a mismatch still fails it. Then `docker buildx`
+builds the image from its `dockerfile`, in `context`, `.` unless the image names another, for `linux/amd64`, without
+attestations, and with the labels `org.opencontainers.image.source`, which links the package on ghcr.io to the
+repository, and `org.opencontainers.image.version`, into an OCI image layout, and the tool pushes it to each registry of
+`registries`, as `<registry>/<image>:<version>`, `ghcr.io/the-backend-project/<image>:<version>` by default. Each gets
+the same digest, which the summary of the run shows. A job fails after `timeout-minutes`, 45 by default.
+
+A library publishes from its `maven-deploy.yml`, which the [release](#releasing) starts and waits for:
+
+```yaml
+on:
+  release:
+    types: [created]
+
+jobs:
+  publish:
+    uses: the-backend-project/agents/.github/workflows/publish.yml@main
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ github.event.release.tag_name }}
+      images: '[{"image": "deploy-azure-provision", "dockerfile": "provision/Dockerfile", "maven-args": "dependency:copy@provision-database"}]'
+      servers: ''
+      library: true
+      image-properties: provisionImage=deploy-azure-provision
+```
+
+With `library`, a job after the images, or without them if there are none, sets the version, runs
+`mvn deploy` with `library-maven-args`, which stages the artifacts in a directory rather than deploying them, and the
+tool deploys them from there: to the GitHub Packages of the repository unless `github-packages` is `false`, and to Maven
+Central with `maven-central`. `image-properties` names images of the release that the library needs, one
+`<property>=<image>` on each line: `mvn deploy` gets `-D<property>=<image pinned by its digest>`, such as deploy-azure's
+`provisionImage`, the image it deploys by default. The job's output `coordinates`, the workflow's too, lists what it
+published.
+
+### Registries and Maven Central
+
+ghcr.io needs nothing more: the job's token pushes with `packages: write`. To push to Azure Container Registry too,
+the caller adds the registry to `registries`, such as
+`ghcr.io/the-backend-project myregistry.azurecr.io/the-backend-project`, and names in `environment` the GitHub
+environment whose variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` name the service principal
+that logs in with OpenID Connect, such as `azure`, which deploy-azure's
+[bin/bootstrap-github.sh](https://github.com/the-backend-project/deploy-azure#deploying-from-github-actions) sets up.
+The caller grants `id-token: write` as well, as the jobs of the images get their permissions from it, and the workflow
+logs in with `azure/login` and `az acr login`, so the service principal needs the role `AcrPush` on the registry,
+which an owner of the subscription grants:
+
+```shell
+az role assignment create --assignee <client-id> --role AcrPush --scope "$(az acr show --name myregistry --query id -o tsv)"
+```
+
+The environment's protection rules, such as required reviewers, apply to the jobs of the images then.
+
+To publish to Maven Central, the caller sets `maven-central: true` and passes the secrets with `secrets: inherit`:
+`MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD`, a user token of the
+[Central Portal](https://central.sonatype.com), of an account that has verified the namespace of the group id, and
+`MAVEN_GPG_PRIVATE_KEY` and `MAVEN_GPG_PASSPHRASE`, the key that signs, as `gpg --armor --export-secret-keys` exports
+it, whose public key is on a key server such as `keys.openpgp.org`. An owner of the organization sets them, for the
+repositories that publish there:
+
+```shell
+repos=<repository>
+gh secret set MAVEN_CENTRAL_USERNAME --org the-backend-project --visibility selected --repos "$repos" --body <username>
+gh secret set MAVEN_CENTRAL_PASSWORD --org the-backend-project --visibility selected --repos "$repos" --body <password>
+gh secret set MAVEN_GPG_PRIVATE_KEY --org the-backend-project --visibility selected --repos "$repos" < <private-key.asc>
+gh secret set MAVEN_GPG_PASSPHRASE --org the-backend-project --visibility selected --repos "$repos" --body <passphrase>
+```
+
+Central requires of each jar its sources and Javadoc jars, which the tool checks before it publishes anything, and a pom
+with a name, a description, a URL, a license, developers and SCM, which the Portal checks. The job waits until the
+Portal has published the library, or, with `central-publishing: user-managed`, until it has validated it, for someone
+to publish it in the Portal.
+
 ## Deploying each merged pull request
 
 An app, such as kibitzer, is released and deployed each time a pull request that changes what it runs is merged into
@@ -989,8 +1109,8 @@ order, and an older commit never after a newer one. Otherwise it reads the commi
 version among the releases, and, if one of them releases, creates an annotated tag on the commit and the release of the
 tag, with notes written from the commits, as for a library (see
 [The description of a change](#the-description-of-a-change)). The release starts the repository's own workflow on
-releases, which builds the images of the release and deploys them, with [deploy-azure.yml](#deploying-to-azure) once the
-images are published:
+releases, which publishes the images of the release with [publish.yml](#publishing-a-release) and deploys them, with
+[deploy-azure.yml](#deploying-to-azure) once the images are published:
 
 ```yaml
 on:
@@ -1000,6 +1120,8 @@ on:
 jobs:
   images:
     # Builds and pushes the images of the release
+    uses: the-backend-project/agents/.github/workflows/publish.yml@main
+    # ...
   deploy:
     needs: images
     uses: the-backend-project/agents/.github/workflows/deploy-azure.yml@main

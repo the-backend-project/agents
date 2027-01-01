@@ -1,0 +1,38 @@
+# Sets up the command publish, which runs the tool of the-backend-project/publish as a container of its image, for the
+# steps after it, as publish.yml does (see "Publishing a release" in the README):
+#
+#   - uses: the-backend-project/agents/.github/actions/set-up-publish@main
+#     with:
+#       image: ghcr.io/the-backend-project/publish@sha256:<digest>
+#   - run: publish push-image --layout "$RUNNER_TEMP/image" --to ghcr.io/the-backend-project/<image>:<version>
+#
+# The container gets the logins of docker login, so log in before running it, the runner's temporary directory, where
+# the files it reads go, and which has the files of the step summary and the outputs, and the variables PUBLISH_* of
+# the step, such as PUBLISH_GITHUB_PASSWORD. It runs as the runner's user, on the runner's network.
+name: Set up publish
+description: Sets up the command publish, which runs the tool of the-backend-project/publish
+
+inputs:
+  image:
+    description: The image of the tool, pinned by its digest
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        mkdir -p "$HOME/.docker" "$RUNNER_TEMP/bin"
+        cat > "$RUNNER_TEMP/bin/publish" <<SCRIPT
+        #!/usr/bin/env bash
+        variables=()
+        for name in \$(compgen -e | grep '^PUBLISH_'); do variables+=(-e "\$name"); done
+        exec docker run --rm --network host -u "\$(id -u):\$(id -g)" -e HOME=/tmp -e DOCKER_CONFIG=/docker \\
+          -e GITHUB_STEP_SUMMARY -e GITHUB_OUTPUT "\${variables[@]}" \\
+          -v "\$HOME/.docker:/docker:ro" -v "\$RUNNER_TEMP:\$RUNNER_TEMP" "$IMAGE" "\$@"
+        SCRIPT
+        chmod +x "$RUNNER_TEMP/bin/publish"
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        docker pull --quiet "$IMAGE"
