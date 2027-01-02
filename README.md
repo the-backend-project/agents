@@ -1610,6 +1610,14 @@ also sets `BASH_MAX_OUTPUT_LENGTH`, at 3.5 characters a token, to 22935 characte
 30000, so that a build log or a `git diff` doesn't fill the context in the same way. Pass another number of tokens with
 `--kit-arg read=<tokens>`.
 
+A read cut off at the cap ends without a word that the file goes on: the tool result of a whole read of this README,
+1640 lines, stopped at line 206, and only Claude Code's own record of it, which the model doesn't get, said it was cut
+off. So both commands start Claude Code through `~/.local/share/claude-local/claude`, which appends a note on the caps
+to the system prompt with `--append-system-prompt`: that a larger file is cut off without notice, and to check a
+file's length and read a long one in parts, with offset and limit, or `grep` for the part first. `claude-local-acp`
+has the adapter start it through `CLAUDE_CODE_EXECUTABLE`. A system prompt that the client appends, such as Air's
+custom instructions, takes the place of the note, as Claude Code keeps only one of them.
+
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off what Claude Code sends besides the session's requests: telemetry,
 the check for updates, and the request for a title, which Claude Code otherwise sends to the server with the session's
 first message. As [#62](https://github.com/the-backend-project/agents/issues/62) found for Vibe, LM Studio keeps only
