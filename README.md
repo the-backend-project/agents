@@ -1583,6 +1583,14 @@ give them one of their own with `--kit-arg haiku=<id>`, and another port with `-
 claude-local-model.port=<port>`: `sbx create` gives an arg without the kit's name to every kit that declares it, and
 [intellij-mcp](docker-sbx/intellij-mcp) has a `port` too.
 
+The model menu, `/model` in the terminal UI and the model picker in Air, lists the aliases under Claude's names,
+Default, Opus, Fable, Sonnet and Haiku, although they go to the server, and `ANTHROPIC_DEFAULT_*_MODEL_NAME` doesn't
+rename them. So the kit sets `ANTHROPIC_CUSTOM_MODEL_OPTION` to the model, with the name `Qwen3-Coder 30B (local)` and
+the description "Served by the model server on the host", which adds an entry for it at the end of the menu, the one a
+session starts with. Pass another name with `--kit-arg name="<name>"`, of letters, digits, spaces and `._:/@()+-`.
+The menu also lists Sonnet 4.6, which is none of the aliases, names a model of Anthropic's and fails against the
+server: leave it be in a session with the local model.
+
 Claude Code doesn't know the local model's id and would assume a window of 1M tokens, so it would never compact the
 conversation before the server rejects a request that exceeds its context: pass the context the model is loaded with as
 `--kit-arg context=<tokens>`. It also keeps room in the window for a reply as long as the most it may write, 32000
