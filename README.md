@@ -1577,6 +1577,7 @@ Both commands set the environment that points Claude Code at the server: `ANTHRO
 models that skills and subagents name go to the server too; `ANTHROPIC_DEFAULT_HAIKU_MODEL` at the same model, so that
 Claude Code's small, fast requests work offline as well, without the server loading a second model;
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at `65536`; `CLAUDE_CODE_MAX_OUTPUT_TOKENS` at `8192`;
+`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` at `6553` and `BASH_MAX_OUTPUT_LENGTH` at `22935`;
 `CLAUDE_CODE_ATTRIBUTION_HEADER=0`; and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The model ids are the ones the
 server lists in its `/v1/models`: pass another with `--kit-arg model=<id>`, which the small requests follow unless you
 give them one of their own with `--kit-arg haiku=<id>`, and another port with `--kit-arg
@@ -1598,6 +1599,24 @@ tokens by default, which would have it compact at about 32k of 64k; with 8192 it
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` doesn't move that point. The limit holds for a tool call too, so a file of more than
 about 8k tokens has to be written in parts. Pass another limit with `--kit-arg output=<tokens>`. Claude Code's
 `apiKeyHelper`, which the `claude` kit sets up, stays: the server ignores the key it sends.
+
+What a single tool call returns is capped too, at a tenth of the context. A `/fix` session in `backend`
+([#85](https://github.com/the-backend-project/agents/issues/85)) read `docs/http.md`, about 50 KB or 13k tokens, whole
+with no offset or limit. After each compaction the summary still called for the file, so the model read it again and
+filled the context within a few turns, until Claude Code gave up with "Autocompact is thrashing". So the kit sets
+`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` to 6553 with a context of 64k, which caps what a read of a larger file
+returns: at 6000 tokens, the same whole read of `docs/http.md` returned about 21 KB instead of 52 KB. The kit
+also sets `BASH_MAX_OUTPUT_LENGTH`, at 3.5 characters a token, to 22935 characters, below Claude Code's default of
+30000, so that a build log or a `git diff` doesn't fill the context in the same way. Pass another number of tokens with
+`--kit-arg read=<tokens>`.
+
+A read cut off at the cap ends without a word that the file goes on: the tool result of a whole read of this README,
+1640 lines, stopped at line 206, and only Claude Code's own record of it, which the model doesn't get, said it was cut
+off. So both commands start Claude Code through `~/.local/share/claude-local/claude`, which appends a note on the caps
+to the system prompt with `--append-system-prompt`: that a larger file is cut off without notice, and to check a
+file's length and read a long one in parts, with offset and limit, or `grep` for the part first. `claude-local-acp`
+has the adapter start it through `CLAUDE_CODE_EXECUTABLE`. A system prompt that the client appends, such as Air's
+custom instructions, takes the place of the note, as Claude Code keeps only one of them.
 
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off what Claude Code sends besides the session's requests: telemetry,
 the check for updates, and the request for a title, which Claude Code otherwise sends to the server with the session's

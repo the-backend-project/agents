@@ -40,6 +40,13 @@ args:
     description: >-
       The most tokens a reply may have, tool calls included. Claude Code keeps room for a reply in the context, so the
       default of 32000 would have it compact at half of 64k.
+  read:
+    default: ""
+    pattern: '^[0-9]*$'
+    description: >-
+      The most tokens a single file read returns, and, at 3.5 characters a token, the most characters of a command's
+      output that Claude Code keeps. Empty, the default, for a tenth of context, so that a large file or build log
+      doesn't fill the context again right after it compacts.
 
 capabilities:
   - type: com.docker.sandbox/network-policy@1
@@ -61,8 +68,13 @@ capabilities:
         # window of 1M tokens, so it is told the context, or it would never compact before the server rejects a
         # request. ANTHROPIC_MODEL and the ids of the aliases cover /model and the models that skills and subagents
         # name. ANTHROPIC_CUSTOM_MODEL_OPTION adds the model to the model menu under its name, as the aliases keep
-        # Claude's names: ANTHROPIC_DEFAULT_*_MODEL_NAME doesn't change them. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, the check for updates and the request for
-        # the session's title, which would push the session's prompt out of LM Studio's cache. The apiKeyHelper of the
+        # Claude's names: ANTHROPIC_DEFAULT_*_MODEL_NAME doesn't change them. CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS
+        # and BASH_MAX_OUTPUT_LENGTH cap what a read and a command return, as a session that read a 50 KB file whole
+        # after each compaction refilled the context within a few turns. A read cut off at the cap ends without a word
+        # that the file goes on, so the claude of claude-local appends a note on the caps to the system prompt, and
+        # claude-local-acp has the adapter start that claude through CLAUDE_CODE_EXECUTABLE.
+        # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, the check for updates and the request for the
+        # session's title, which would push the session's prompt out of LM Studio's cache. The apiKeyHelper of the
         # claude kit stays: the server ignores the key, and the proxy still adds the real one to the requests to
         # api.anthropic.com.
         - path: /home/agent/.local/share/claude-local/env
@@ -81,17 +93,32 @@ capabilities:
             export CLAUDE_CODE_SUBAGENT_MODEL=${{ kit.args.model }}
             export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${{ kit.args.context }}
             export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${{ kit.args.output }}
+            read=${{ kit.args.read }}
+            read=${read:-$(( ${{ kit.args.context }} / 10 ))}
+            export CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=$read
+            export BASH_MAX_OUTPUT_LENGTH=$(( read * 7 / 2 ))
             export CLAUDE_CODE_ATTRIBUTION_HEADER=0
             export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-        - path: /home/agent/.local/bin/claude-local
+        - path: /home/agent/.local/share/claude-local/claude
           mode: "0755"
           content: |
             #!/bin/sh
             . /home/agent/.local/share/claude-local/env
-            exec /home/agent/.local/bin/claude "$@"
+            exec /home/agent/.local/bin/claude --append-system-prompt "A file read returns at most \
+            $CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS tokens. A read of a larger file is cut off there without notice: \
+            it returns the first lines only, with nothing to say that the file goes on, so don't take such a read for \
+            the whole file. Before reading a file whole, check its length, such as with wc -l, and read a long file in \
+            parts with offset and limit, or find the part you need with grep first. A command's output of more than \
+            $BASH_MAX_OUTPUT_LENGTH characters loses its middle: narrow the command, such as with grep or a path." "$@"
+        - path: /home/agent/.local/bin/claude-local
+          mode: "0755"
+          content: |
+            #!/bin/sh
+            exec /home/agent/.local/share/claude-local/claude "$@"
         - path: /home/agent/.local/bin/claude-local-acp
           mode: "0755"
           content: |
             #!/bin/sh
             . /home/agent/.local/share/claude-local/env
+            export CLAUDE_CODE_EXECUTABLE=/home/agent/.local/share/claude-local/claude
             exec claude-agent-acp "$@"
