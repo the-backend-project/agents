@@ -18,6 +18,12 @@ args:
     description: >-
       The id under which the server serves the model, as its /v1/models lists it. It takes the place of all of
       Anthropic's models but the small one, subagents' included.
+  name:
+    default: Qwen3-Coder 30B (local)
+    pattern: '^[A-Za-z0-9 ._:/@()+-]+$'
+    description: >-
+      The name under which Claude Code's model menu, in the terminal UI's /model and in Air, lists model, so that the
+      menu shows the local model, which it otherwise leaves out, as the aliases keep Claude's names.
   haiku:
     default: ""
     pattern: '^[A-Za-z0-9._:/@-]*$'
@@ -54,7 +60,8 @@ capabilities:
         # sessions started with them use the local model. Claude Code doesn't know the model's id and would assume a
         # window of 1M tokens, so it is told the context, or it would never compact before the server rejects a
         # request. ANTHROPIC_MODEL and the ids of the aliases cover /model and the models that skills and subagents
-        # name. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, the check for updates and the request for
+        # name. ANTHROPIC_CUSTOM_MODEL_OPTION adds the model to the model menu under its name, as the aliases keep
+        # Claude's names: ANTHROPIC_DEFAULT_*_MODEL_NAME doesn't change them. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turns off telemetry, the check for updates and the request for
         # the session's title, which would push the session's prompt out of LM Studio's cache. The apiKeyHelper of the
         # claude kit stays: the server ignores the key, and the proxy still adds the real one to the requests to
         # api.anthropic.com.
@@ -68,6 +75,9 @@ capabilities:
             export ANTHROPIC_DEFAULT_SONNET_MODEL=${{ kit.args.model }}
             haiku=${{ kit.args.haiku }}
             export ANTHROPIC_DEFAULT_HAIKU_MODEL=${haiku:-${{ kit.args.model }}}
+            export ANTHROPIC_CUSTOM_MODEL_OPTION=${{ kit.args.model }}
+            export ANTHROPIC_CUSTOM_MODEL_OPTION_NAME="${{ kit.args.name }}"
+            export ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION="Served by the model server on the host"
             export CLAUDE_CODE_SUBAGENT_MODEL=${{ kit.args.model }}
             export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${{ kit.args.context }}
             export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${{ kit.args.output }}
